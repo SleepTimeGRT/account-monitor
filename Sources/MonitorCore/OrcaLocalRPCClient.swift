@@ -40,6 +40,37 @@ public struct OrcaLocalRPCClient: Sendable {
         return try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false, "refreshProvider": "claude"])
     }
 
+    /// Resolves an existing host-managed profile without reading Claude authentication data.
+    public func verifiedClaudeConfigDirectory(accountID: String, expectedEmail: String) async throws -> URL {
+        let email = expectedEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !accountID.isEmpty, accountID != "system", accountID.utf8.count <= 256,
+              accountID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }),
+              !email.isEmpty else { throw OrcaRPCError.validation }
+        let result = try await call("accounts.list", params: ["refreshUsage": false, "refreshStaleUsage": false])
+        guard let claude = result["claude"] as? [String: Any],
+              let roster = claude["accounts"] as? [[String: Any]] else { throw OrcaRPCError.validation }
+        let matches = roster.filter { $0["id"] as? String == accountID }
+        guard matches.count == 1, let account = matches.first,
+              account["managedAuthRuntime"] as? String == "host",
+              account["runsOnSystemDefault"] as? Bool != true,
+              let actualEmail = account["email"] as? String,
+              actualEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email else {
+            throw OrcaRPCError.validation
+        }
+
+        let profiles = userDataDirectory.appendingPathComponent("claude-profiles", isDirectory: true)
+        let profile = profiles.appendingPathComponent(accountID, isDirectory: true)
+        let home = profile.appendingPathComponent("home", isDirectory: true)
+        for directory in [profiles, profile, home] {
+            try Self.securePath(directory, directory: true)
+        }
+        let marker = try Self.readObject(profile.appendingPathComponent("profile.json"), privateFile: true)
+        guard marker["version"] as? Int == 1, marker["accountId"] as? String == accountID,
+              marker["runtime"] as? String == "host",
+              marker["distro"] == nil || marker["distro"] is NSNull else { throw OrcaRPCError.validation }
+        return home
+    }
+
     private func snapshot(params: [String: Any]) async throws -> OrcaSnapshot {
         let result = try await call("accounts.list", params: params)
         return try OrcaSnapshotParser.parse(result: result)

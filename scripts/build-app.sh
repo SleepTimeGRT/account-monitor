@@ -12,11 +12,12 @@ cp Resources/Info.plist "$app_dir/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app_dir/Contents/Resources/AppIcon.icns"
 cp Resources/StatusBarIcon.png "$app_dir/Contents/Resources/StatusBarIcon.png"
 cp Resources/StatusBarIcon@2x.png "$app_dir/Contents/Resources/StatusBarIcon@2x.png"
-# Remove superseded bundled code and terminal notices from earlier build output.
+# Remove the superseded bundled browser from earlier build output.
 if [ -d "$app_dir/Contents/Helpers/Claude Account Browser.app" ]; then
     rm -rf "$app_dir/Contents/Helpers/Claude Account Browser.app"
 fi
-rm -f "$app_dir/Contents/Resources/ThirdParty/SwiftTerm-LICENSE.txt"
+mkdir -p "$app_dir/Contents/Resources/ThirdParty"
+/usr/bin/install -m 644 Resources/ThirdParty/SwiftTerm-LICENSE.txt "$app_dir/Contents/Resources/ThirdParty/SwiftTerm-LICENSE.txt"
 /usr/bin/plutil -lint "$app_dir/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$app_dir"
 printf '%s\n' "$app_dir"

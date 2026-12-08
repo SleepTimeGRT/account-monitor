@@ -17,7 +17,7 @@ struct DashboardView: View {
         let resets = model.rows.enumerated().compactMap { index, row -> WeeklyResetMarker? in
             guard !row.needsSignIn,
                   let reset = DashboardWeeklyReset.date(in: row.usage, now: now, failedRefresh: model.notice != nil) else { return nil }
-            return WeeklyResetMarker(id: row.id, name: row.name, date: reset, color: QuotaMeterTrack.accountColor(index))
+            return WeeklyResetMarker(id: row.id, name: row.compactName, date: reset, color: QuotaMeterTrack.accountColor(index))
         }.sorted { $0.date < $1.date }
 
         VStack(spacing: 0) {
@@ -77,7 +77,7 @@ struct DashboardView: View {
     private func overview(selected: AccountRow?, next: WeeklyResetMarker?, now: Date) -> some View {
         HStack(alignment: .top, spacing: columnSpacing) {
             if let selected {
-                metric("Orca 선택 계정", value: selected.name, detail: selected.status)
+                metric("Orca 선택 계정", value: selected.compactName, detail: "Orca 선택")
                 quotaMetric("5시간 남음", kind: .fiveHour, row: selected, now: now)
                 quotaMetric("주간 전체 남음", kind: .weekly, row: selected, now: now)
             } else {
@@ -132,13 +132,8 @@ struct DashboardView: View {
                     let cached = model.notice != nil || row.quotaNeedsRefresh(at: now)
                     let fable = DashboardQuota.fable(in: row.usage)
                     HStack(spacing: columnSpacing) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            accountButton(row, color: color, isSelected: isSelected, cached: cached)
-                            if let email = row.chromeEmail {
-                                ChromeProfileButton(accountID: row.id, email: email).id(email)
-                            }
-                        }
-                        .frame(width: accountWidth, alignment: .leading)
+                        accountButton(row, color: color, isSelected: isSelected, cached: cached)
+                            .frame(width: accountWidth, alignment: .leading)
                         quotaCell(PrimaryQuota.fiveHour.window(in: row.usage), title: "5시간", row: row, color: color, now: now, cached: cached)
                         quotaCell(PrimaryQuota.weekly.window(in: row.usage), title: "주간 전체", row: row, color: color, now: now, cached: cached)
                         quotaCell(fable, title: "주간 Fable", row: row, color: color, now: now, cached: cached)
@@ -146,7 +141,7 @@ struct DashboardView: View {
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(isSelected ? color.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
                     if expandedAccount == row.id {
-                        DashboardAccountDetails(row: row, referenceDate: now)
+                        DashboardAccountDetails(model: model, row: row, referenceDate: now)
                             .padding(.horizontal, 12).padding(.bottom, 10)
                     }
                     Divider()
@@ -165,10 +160,14 @@ struct DashboardView: View {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.name).font(.headline).lineLimit(1)
-                    Text([isSelected ? "Orca 선택" : row.status, cached && row.usage != nil ? "이전 관측" : nil]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(row.compactName).font(.headline).lineLimit(1)
+                    let status = [isSelected ? "Orca 선택" : nil,
+                                  row.needsSignIn ? "로그인 필요" : nil,
+                                  cached && row.usage != nil ? "이전 관측" : nil]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    if !status.isEmpty {
+                        Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 4)
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")

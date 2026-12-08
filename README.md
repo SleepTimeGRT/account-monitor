@@ -35,11 +35,19 @@ Automatic and manual refresh are verified against Orca desktop 1.4.295. Orca 1.4
 
 ## Open an account in Chrome
 
-Choose **Chrome에서 열기** on an Orca account row in the dashboard or in the account’s expanded menu bar details. The app opens the Claude website in external Google Chrome with a persistent data directory assigned to that account identity. Opening the same account again reuses that directory, while other account identities use separate directories.
+Expand an account in the dashboard or menu bar, then choose **Chrome에서 열기**. The app opens the Claude website in external Google Chrome with a persistent data directory assigned to that account identity. Opening the same account again reuses that directory, while other account identities use separate directories.
 
 Complete web sign-in in the Chrome window. Chrome retains its own cookies and website sessions so you can keep several accounts open together. A new account directory may need its first sign-in. This release uses its own directories, so sign-in may also be needed when moving from an earlier build's browser profiles.
 
 Orca manages each Claude CLI account's config directory. The Chrome shortcut uses a separate website session, and changing the web login does not sign the CLI in or out. Check the signed-in identity in Chrome before using the website.
+
+## Account details
+
+Collapsed rows use shorter names when accounts share an email domain and the short names still distinguish them. Expand a row for the complete account name and its actions.
+
+For supported local Orca-managed accounts, **CLI 열기** opens the official Claude CLI in an in-app terminal with the account’s existing Orca configuration. Install the official Claude Code CLI first. The terminal starts in a dedicated local working directory. Use the CLI’s own interface to sign in if needed.
+
+Choose **계정 숨기기** in the expanded row to remove that account from the dashboard, menu bar, and summaries on this Mac. Use **다시 표시** in Settings to restore it. This preference lives locally and does not change the Orca account.
 
 ## Local data
 

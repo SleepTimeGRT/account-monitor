@@ -63,6 +63,66 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
         _ = try await f.client.readCachedSnapshot()
     }
 
+    func testVerifiedClaudeDirectoryUsesPassiveReadAndMatchingManagedMarker() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        let directory = try f.createClaudeProfile()
+        try f.serve { request in
+            XCTAssertEqual(request["method"] as? String, "accounts.list")
+            let params = request["params"] as? [String: Any]
+            XCTAssertEqual(Set(params?.keys.map { $0 } ?? []), ["refreshUsage", "refreshStaleUsage"])
+            XCTAssertEqual(params?["refreshUsage"] as? Bool, false)
+            XCTAssertEqual(params?["refreshStaleUsage"] as? Bool, false)
+            return f.response(request, result: Self.cachedResult)
+        }
+
+        let actual = try await f.client.verifiedClaudeConfigDirectory(accountID: "account-1", expectedEmail: " ONE@EXAMPLE.INVALID ")
+        XCTAssertEqual(actual, directory)
+    }
+
+    func testVerifiedClaudeDirectoryRejectsIdentityAndOwnershipDrift() async throws {
+        for mode in ["email", "duplicate", "remote", "system", "missingMarker", "wrongMarker", "symlink"] {
+            let f = try RPCFixture(); defer { f.clean() }
+            let home = try f.createClaudeProfile()
+            let marker = home.deletingLastPathComponent().appendingPathComponent("profile.json")
+            if mode == "missingMarker" { try FileManager.default.removeItem(at: marker) }
+            if mode == "wrongMarker" {
+                try f.writeJSON(["version": 1, "accountId": "other-account", "runtime": "host"], to: marker)
+            }
+            if mode == "symlink" {
+                try FileManager.default.removeItem(at: home)
+                try FileManager.default.createSymbolicLink(at: home, withDestinationURL: f.root)
+            }
+            try f.serve { request in
+                var roster: [[String: Any]] = [["id": "account-1", "email": "one@example.invalid", "managedAuthRuntime": "host"]]
+                if mode == "duplicate" { roster.append(roster[0]) }
+                if mode == "remote" { roster[0]["managedAuthRuntime"] = "wsl" }
+                if mode == "system" { roster[0]["runsOnSystemDefault"] = true }
+                return f.response(request, result: ["claude": ["accounts": roster]])
+            }
+
+            do {
+                _ = try await f.client.verifiedClaudeConfigDirectory(
+                    accountID: "account-1", expectedEmail: mode == "email" ? "other@example.invalid" : "one@example.invalid")
+                XCTFail("accepted \(mode)")
+            } catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+        }
+    }
+
+    func testVerifiedClaudeDirectoryRejectsInvalidInputsBeforeRPC() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        for id in ["", "../account-1", "account/one", "system", "account 1"] {
+            do {
+                _ = try await f.client.verifiedClaudeConfigDirectory(accountID: id, expectedEmail: "one@example.invalid")
+                XCTFail("accepted invalid account ID")
+            } catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+        }
+        do {
+            _ = try await f.client.verifiedClaudeConfigDirectory(accountID: "account-1", expectedEmail: " ")
+            XCTFail("accepted empty identity")
+        } catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+        XCTAssertEqual(f.statusRequestCount, 0)
+    }
+
     private static var cachedResult: [String: Any] {
         ["claude": ["accounts": [["id": "account-1", "email": "one@example.invalid", "managedAuthRuntime": "host"]], "activeAccountId": "account-1"],
          "rateLimits": ["claudeTarget": ["runtime": "host"], "claude": ["session": ["usedPercent": 25], "updatedAt": 1_700_000_000, "status": "ok"]]]
@@ -214,6 +274,13 @@ private final class RPCFixture: @unchecked Sendable {
         try Data().write(to: desktopExecutable); chmod(desktopExecutable.path, 0o700)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: desktopExecutable.path)
         try writeBuild(); try writeMetadata(pid: endpointPID)
+    }
+    func createClaudeProfile() throws -> URL {
+        let base = root.appendingPathComponent("claude-profiles/account-1", isDirectory: true)
+        let home = base.appendingPathComponent("home", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try writeJSON(["version": 1, "accountId": "account-1", "runtime": "host"], to: base.appendingPathComponent("profile.json"))
+        return home
     }
     func writeBuild(version: String = "1.4.229", commit: String = "37c314bcc96063c42c468e564df2c34bac8ef8a1", daemon: Int = 48) throws {
         try writeJSON(["formatVersion": 1, "appId": "com.stablyai.orca", "version": version, "commit": commit, "platform": "darwin", "daemonProtocolVersion": daemon], to: buildManifest)

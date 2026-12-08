@@ -97,9 +97,14 @@ struct MenuSummaryView: View {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 7, height: 7)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(row.name).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(cached && row.usage != nil ? "이전 관측" : row.status)
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(row.compactName).font(.callout.weight(.semibold)).lineLimit(1)
+                    let status = [row.isSelected ? "Orca 선택" : nil,
+                                  row.needsSignIn ? "로그인 필요" : nil,
+                                  cached && row.usage != nil ? "이전 관측" : nil]
+                        .compactMap { $0 }.joined(separator: " · ")
+                    if !status.isEmpty {
+                        Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
@@ -116,10 +121,9 @@ struct MenuSummaryView: View {
 
     private func accountDetails(_ row: AccountRow, quotas: [(QuotaWindow?, String)], now: Date) -> some View {
         VStack(alignment: .leading, spacing: 5) {
+            Text(row.name).fontWeight(.semibold).textSelection(.enabled)
             Text(row.status)
-            if let email = row.chromeEmail {
-                ChromeProfileButton(accountID: row.id, email: email).id(email)
-            }
+            AccountActionsView(model: model, row: row)
             if let usage = row.usage {
                 ForEach(quotas.indices, id: \.self) { index in
                     let (window, title) = quotas[index]

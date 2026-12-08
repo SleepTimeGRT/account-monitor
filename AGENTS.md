@@ -13,6 +13,8 @@ This repository owns the macOS app only. Read `README.md` before changing its be
 - Missing, invalid or unsupported quota remains unknown. Label stale observations with their original timestamps. Never infer zero or full quota from a failed read.
 - Claude sign-in is completed by the user through the official, unmodified Claude Code CLI. Keep authentication and account management in the CLI and Orca.
 - Do not read, copy, store or modify Claude credentials, OAuth tokens or browser cookies.
+- The explicit **CLI 열기** action may start the official, unmodified Claude executable in the in-app terminal using the verified Orca-managed configuration for the selected host account. Keep the process environment scoped and leave authentication and all input to the CLI and the user.
+- Store hidden-account preferences locally. Exclude hidden accounts from the dashboard, menu bar and usage summaries, with restoration available in Settings.
 - The explicit **Chrome에서 열기** action may create a private local data directory for the selected Orca account identity and launch external Google Chrome with that directory. Keep the identity-to-directory mapping stable across opens and separate across accounts. Chrome owns the profile contents.
 - Let the user complete website sign-in in Chrome. Keep browser profile contents, imported profiles and login automation outside the app's access.
 - Do not query Claude web or OAuth endpoints, automate login pages or run model prompts to refresh usage.
