@@ -14,13 +14,14 @@ struct DashboardView: View {
         // An account refresh can finish between timeline ticks.
         let now = max(referenceDate, Date.now)
         let selected = model.selectedAccount
-        let resets = model.rows.enumerated().compactMap { index, row -> WeeklyResetMarker? in
-            guard !row.needsSignIn, let usage = row.usage,
-                  let reset = DashboardWeeklyReset.date(in: usage, now: now) else { return nil }
+        let resets = model.rows.enumerated().flatMap { index, row -> [WeeklyResetMarker] in
+            guard !row.needsSignIn, let usage = row.usage else { return [] }
             let previousObservation = model.notice != nil || usage.isStale(at: now)
-            return WeeklyResetMarker(id: row.id, name: row.compactName, date: reset,
-                                     color: QuotaMeterTrack.accountColor(index),
-                                     observedAt: previousObservation ? usage.observedAt : nil)
+            return DashboardWeeklyReset.events(in: usage, now: now).map { event in
+                WeeklyResetMarker(accountID: row.id, name: row.compactName, event: event,
+                                  color: QuotaMeterTrack.accountColor(index),
+                                  observedAt: previousObservation ? usage.observedAt : nil)
+            }
         }.sorted { $0.date < $1.date }
 
         VStack(spacing: 0) {
@@ -28,7 +29,7 @@ struct DashboardView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    overview(selected: selected, next: resets.first, now: now)
+                    overview(selected: selected, next: resets.first { $0.event.kind == .overall }, now: now)
                     if let notice = model.notice {
                         HStack(alignment: .top) {
                             Label(notice, systemImage: "info.circle").font(.callout)
@@ -89,7 +90,7 @@ struct DashboardView: View {
             } else {
                 metric("표시된 계정", value: "\(model.rows.count)", detail: "")
             }
-            metric("가장 가까운 주간 리셋", value: next.map { DashboardWeeklyReset.label($0.date) } ?? "—",
+            metric("가장 가까운 주간 전체 리셋", value: next.map { DashboardWeeklyReset.label($0.date) } ?? "—",
                    detail: next.map { $0.observedAt == nil ? $0.name : "\($0.name) · 이전 관측" } ?? "확인된 일정 없음",
                    subdued: next?.observedAt != nil)
         }
@@ -222,11 +223,14 @@ struct DashboardView: View {
 }
 
 private struct WeeklyResetMarker: Identifiable {
-    let id: String
+    let accountID: String
     let name: String
-    let date: Date
+    let event: DashboardWeeklyReset.Event
     let color: Color
     let observedAt: Date?
+
+    var id: String { "\(accountID):\(event.kind.rawValue)" }
+    var date: Date { event.date }
 }
 
 private struct WeeklyResetTimeline: View {
@@ -235,7 +239,7 @@ private struct WeeklyResetTimeline: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("주간 전체 한도 리셋 · 앞으로 7일")
+            Text("주간 한도 리셋 · 앞으로 7일")
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if markers.isEmpty {
                 Text("표시할 주간 리셋 일정이 없어요.")
@@ -257,7 +261,12 @@ private struct WeeklyResetTimeline: View {
                             HStack(spacing: 8) {
                                 Circle().fill(marker.color.opacity(marker.observedAt == nil ? 1 : 0.5)).frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(marker.name).fontWeight(.medium).lineLimit(1)
+                                    HStack(spacing: 4) {
+                                        Text(marker.name).fontWeight(.medium).lineLimit(1)
+                                        if marker.event.kind == .fable {
+                                            Text("Fable").foregroundStyle(.secondary).fixedSize()
+                                        }
+                                    }
                                     if let observedAt = marker.observedAt {
                                         Text("이전 관측").foregroundStyle(.secondary)
                                             .help("마지막 관측 · \(DashboardWeeklyReset.label(observedAt)) KST")
