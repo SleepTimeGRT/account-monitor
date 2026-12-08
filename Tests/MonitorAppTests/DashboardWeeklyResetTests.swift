@@ -17,8 +17,8 @@ final class DashboardWeeklyResetTests: XCTestCase {
 
         XCTAssertEqual(DashboardWeeklyReset.date(in: fallback, now: now), now + 4 * 86_400)
         XCTAssertEqual(DashboardWeeklyReset.date(in: orca, now: now), now + 7 * 86_400)
-        XCTAssertNil(DashboardWeeklyReset.date(in: fallback, now: now + 601))
-        XCTAssertNil(DashboardWeeklyReset.date(in: fallback, now: now, failedRefresh: true))
+        XCTAssertEqual(DashboardWeeklyReset.date(in: fallback, now: now + 601), now + 4 * 86_400)
+        XCTAssertEqual(DashboardWeeklyReset.date(in: orca, now: now + 601), now + 7 * 86_400)
 
         for reset in [now, now + 7 * 86_400 + 1] {
             let usage = UsageSnapshot(

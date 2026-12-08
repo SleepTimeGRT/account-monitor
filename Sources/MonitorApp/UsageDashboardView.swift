@@ -15,9 +15,12 @@ struct DashboardView: View {
         let now = max(referenceDate, Date.now)
         let selected = model.selectedAccount
         let resets = model.rows.enumerated().compactMap { index, row -> WeeklyResetMarker? in
-            guard !row.needsSignIn,
-                  let reset = DashboardWeeklyReset.date(in: row.usage, now: now, failedRefresh: model.notice != nil) else { return nil }
-            return WeeklyResetMarker(id: row.id, name: row.compactName, date: reset, color: QuotaMeterTrack.accountColor(index))
+            guard !row.needsSignIn, let usage = row.usage,
+                  let reset = DashboardWeeklyReset.date(in: usage, now: now) else { return nil }
+            let previousObservation = model.notice != nil || usage.isStale(at: now)
+            return WeeklyResetMarker(id: row.id, name: row.compactName, date: reset,
+                                     color: QuotaMeterTrack.accountColor(index),
+                                     observedAt: previousObservation ? usage.observedAt : nil)
         }.sorted { $0.date < $1.date }
 
         VStack(spacing: 0) {
@@ -86,7 +89,9 @@ struct DashboardView: View {
             } else {
                 metric("표시된 계정", value: "\(model.rows.count)", detail: "")
             }
-            metric("가장 가까운 주간 리셋", value: next.map { DashboardWeeklyReset.label($0.date) } ?? "—", detail: next?.name ?? "확인된 일정 없음")
+            metric("가장 가까운 주간 리셋", value: next.map { DashboardWeeklyReset.label($0.date) } ?? "—",
+                   detail: next.map { $0.observedAt == nil ? $0.name : "\($0.name) · 이전 관측" } ?? "확인된 일정 없음",
+                   subdued: next?.observedAt != nil)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
@@ -221,6 +226,7 @@ private struct WeeklyResetMarker: Identifiable {
     let name: String
     let date: Date
     let color: Color
+    let observedAt: Date?
 }
 
 private struct WeeklyResetTimeline: View {
@@ -232,7 +238,7 @@ private struct WeeklyResetTimeline: View {
             Text("주간 전체 한도 리셋 · 앞으로 7일")
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
             if markers.isEmpty {
-                Text("최근 조회에서 확인된 주간 리셋 일정이 없어요.")
+                Text("표시할 주간 리셋 일정이 없어요.")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 6) {
@@ -249,8 +255,14 @@ private struct WeeklyResetTimeline: View {
                     ForEach(markers) { marker in
                         HStack(spacing: 18) {
                             HStack(spacing: 8) {
-                                Circle().fill(marker.color).frame(width: 8, height: 8)
-                                Text(marker.name).fontWeight(.medium).lineLimit(1)
+                                Circle().fill(marker.color.opacity(marker.observedAt == nil ? 1 : 0.5)).frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(marker.name).fontWeight(.medium).lineLimit(1)
+                                    if let observedAt = marker.observedAt {
+                                        Text("이전 관측").foregroundStyle(.secondary)
+                                            .help("마지막 관측 · \(DashboardWeeklyReset.label(observedAt)) KST")
+                                    }
+                                }
                                 Spacer(minLength: 4)
                                 Text(DashboardWeeklyReset.label(marker.date)).monospacedDigit().foregroundStyle(.secondary)
                             }
@@ -268,7 +280,7 @@ private struct WeeklyResetTimeline: View {
                                     }
                                 }
                                 .stroke(.quaternary, lineWidth: 1)
-                                Circle().fill(marker.color).frame(width: 9, height: 9)
+                                Circle().fill(marker.color.opacity(marker.observedAt == nil ? 1 : 0.5)).frame(width: 9, height: 9)
                                     .position(x: axisPosition(marker.date.timeIntervalSince(now) / DashboardWeeklyReset.horizon, width: proxy.size.width), y: 9)
                             }
                             .frame(height: 18).accessibilityHidden(true)

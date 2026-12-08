@@ -30,8 +30,8 @@ enum DashboardQuota {
 enum DashboardWeeklyReset {
     static let horizon: TimeInterval = 7 * 86_400
 
-    static func date(in usage: UsageSnapshot?, now: Date, failedRefresh: Bool = false) -> Date? {
-        guard let usage, usage.error == nil, !failedRefresh, !usage.isStale(at: now),
+    static func date(in usage: UsageSnapshot, now: Date) -> Date? {
+        guard usage.error == nil,
               let window = PrimaryQuota.weekly.window(in: usage),
               let reset = QuotaResetLabel.date(for: window, observedAt: usage.observedAt),
               reset > now, reset <= now.addingTimeInterval(horizon) else { return nil }
