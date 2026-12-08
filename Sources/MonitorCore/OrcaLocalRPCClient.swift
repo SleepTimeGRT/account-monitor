@@ -33,11 +33,10 @@ public struct OrcaLocalRPCClient: Sendable {
         try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false])
     }
 
-    /// An explicit user action. Orca refreshes its active and inactive Claude accounts.
+    /// Requests an Orca refresh of active and inactive Claude accounts.
     public func refreshClaudeSnapshot() async throws -> OrcaSnapshot {
-        // Older audited builds predate the provider-scoped refresh contract.
-        guard try validateBuild() == "1.4.295" else { throw OrcaRPCError.validation }
-        return try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false, "refreshProvider": "claude"])
+        // Older Orca hosts strip refreshProvider and fall back to refreshUsage.
+        try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false, "refreshProvider": "claude"])
     }
 
     /// Resolves an existing host-managed profile without reading Claude authentication data.
@@ -76,6 +75,12 @@ public struct OrcaLocalRPCClient: Sendable {
         return try OrcaSnapshotParser.parse(result: result)
     }
 
+    private struct Build: Equatable {
+        let version: String
+        let commit: String
+        let daemonProtocol: Int
+    }
+
     private struct Discovery {
         let runtimeID: String
         let pid: pid_t
@@ -84,11 +89,11 @@ public struct OrcaLocalRPCClient: Sendable {
         let executable: URL
         let startedAt: TimeInterval
         let processStartedAt: TimeInterval
-        let buildVersion: String
+        let build: Build
     }
 
     private func discover() throws -> Discovery {
-        let buildVersion = try validateBuild()
+        let build = try validateBuild()
         try Self.securePath(userDataDirectory, directory: true)
         let object = try Self.readObject(userDataDirectory.appendingPathComponent("orca-runtime.json"), privateFile: true)
         guard let runtime = object["runtimeId"] as? String, !runtime.isEmpty,
@@ -109,7 +114,7 @@ public struct OrcaLocalRPCClient: Sendable {
         guard try OrcaLocalSocket.processExecutable(pid: pid_t(pidValue)) == runtimeExecutable.path else { throw OrcaRPCError.validation }
         let processStartedAt = try OrcaLocalSocket.processStartTime(pid: pid_t(pidValue))
         try validateBundleAge(runtimeStartedAt: startedAt / 1000, processStartedAt: processStartedAt)
-        return Discovery(runtimeID: runtime, pid: pid_t(pidValue), endpoint: expected, token: token, executable: runtimeExecutable, startedAt: startedAt / 1000, processStartedAt: processStartedAt, buildVersion: buildVersion)
+        return Discovery(runtimeID: runtime, pid: pid_t(pidValue), endpoint: expected, token: token, executable: runtimeExecutable, startedAt: startedAt / 1000, processStartedAt: processStartedAt, build: build)
     }
 
     private func resolvedOrcaExecutable() throws -> URL {
@@ -134,19 +139,16 @@ public struct OrcaLocalRPCClient: Sendable {
         return try resourcesDirectory().deletingLastPathComponent().appendingPathComponent("MacOS/Orca")
     }
 
-    @discardableResult
-    private func validateBuild() throws -> String {
+    private func validateBuild() throws -> Build {
         let build = try Self.readObject(resourcesDirectory().appendingPathComponent("orca-local-build.json"), privateFile: false, allowRoot: true)
-        let supported: [String: (commit: String, daemon: Int)] = [
-            "1.4.229": ("37c314bcc96063c42c468e564df2c34bac8ef8a1", 48),
-            "1.4.232": ("f884b9ff0574ab1235e0f92ae02d8be5fc039c68", 50),
-            "1.4.295": ("c3c201f63604fa1ed98f3463bb3171efc0b93708", 72)
-        ]
         guard build["formatVersion"] as? Int == 1, build["appId"] as? String == "com.stablyai.orca",
-              let version = build["version"] as? String, let audited = supported[version],
-              build["commit"] as? String == audited.commit,
-              build["platform"] as? String == "darwin", build["daemonProtocolVersion"] as? Int == audited.daemon else { throw OrcaRPCError.validation }
-        return version
+              build["platform"] as? String == "darwin", let version = build["version"] as? String, !version.isEmpty,
+              let commit = build["commit"] as? String, commit.utf8.count == 40,
+              commit.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let daemonProtocol = build["daemonProtocolVersion"] as? Int, daemonProtocol > 0 else {
+            throw OrcaRPCError.validation
+        }
+        return Build(version: version, commit: commit, daemonProtocol: daemonProtocol)
     }
 
     private func validateBundleAge(runtimeStartedAt: TimeInterval, processStartedAt: TimeInterval) throws {
@@ -164,11 +166,11 @@ public struct OrcaLocalRPCClient: Sendable {
     private func verifyRuntimeStatus(_ discovery: Discovery) throws {
         let status = try rpc(discovery, method: "status.get", params: nil)
         guard status["runtimeId"] as? String == discovery.runtimeID,
-              status["appVersion"] as? String == discovery.buildVersion,
+              status["appVersion"] as? String == discovery.build.version,
               status["runtimeProtocolVersion"] as? Int == 3,
               status["hostPlatform"] as? String == "darwin" else { throw OrcaRPCError.validation }
         // Refuse normal bundle replacement during the probe before the account method is sent.
-        guard try validateBuild() == discovery.buildVersion else { throw OrcaRPCError.validation }
+        guard try validateBuild() == discovery.build else { throw OrcaRPCError.validation }
         try validateBundleAge(runtimeStartedAt: discovery.startedAt, processStartedAt: discovery.processStartedAt)
     }
 

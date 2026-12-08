@@ -6,6 +6,7 @@ This repository owns the macOS app only. Read `README.md` before changing its be
 
 - Read the cached account and usage snapshot from the local Orca desktop runtime.
 - Cache reads must explicitly disable provider refresh, including stale-usage refresh. Preserve the original observation timestamp.
+- Check the local runtime protocol and verify that the running runtime matches the installed build. Preserve socket peer and file safety checks. For Claude-specific refresh, keep both general refresh flags disabled so older runtimes fall back to their cache.
 - On opening, read the existing snapshot first. When no hidden-account preferences are saved, request a Claude-specific provider refresh through Orca and refresh stale or missing observations with a cooldown.
 - While any hidden-account preference is saved, automatic and manual actions must use passive cache reads only. The supported Orca interface refreshes all Claude accounts together, so do not issue a provider refresh that could include a hidden account.
 - Support the explicit **Orca에서 새로 조회** action when no accounts are hidden and **캐시 다시 읽기** while hidden preferences exist. Display the returned snapshot and preserve its observation timestamps.

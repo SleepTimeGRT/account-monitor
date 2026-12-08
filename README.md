@@ -33,7 +33,7 @@ While any hidden-account preference is saved, automatic and manual actions read 
 
 Missing, unsupported or unparseable quota remains unknown. A failed refresh preserves the last observation with its original timestamp and age. Reading the cache again does not make an old observation recent.
 
-Automatic and manual refresh are verified against Orca desktop 1.4.295. Orca 1.4.229 and 1.4.232 support cache reads only. Other builds may be rejected until their local interface has been verified. Cached usage also depends on what Orca has collected for each account.
+Account Monitor checks the running Orca desktop app against its installed version and local RPC protocol 3. Compatible updates work without a build allowlist. If an older runtime ignores the Claude-specific refresh option, it returns its existing cache with the original observation timestamps. If Orca changes its local protocol or account response format, Account Monitor may need an update.
 
 ## Open an account in Chrome
 

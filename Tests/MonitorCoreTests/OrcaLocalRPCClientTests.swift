@@ -23,8 +23,8 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
 
     func testExplicitRefreshRequestsOnlyClaudeProvider() async throws {
         let f = try RPCFixture(); defer { f.clean() }
-        try f.writeBuild(version: "1.4.295", commit: "c3c201f63604fa1ed98f3463bb3171efc0b93708", daemon: 72)
-        f.statusVersion = "1.4.295"
+        try f.writeBuild(version: "1.4.1000", commit: String(repeating: "a", count: 40), daemon: 130)
+        f.statusVersion = "1.4.1000"
         try f.serve { request in
             XCTAssertEqual(request["method"] as? String, "accounts.list")
             let params = request["params"] as? [String: Any]
@@ -39,15 +39,34 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(f.statusRequestCount, 1)
     }
 
-    func testOlderBuildRejectsExplicitRefreshBeforeSendingAccountRequest() async throws {
+    func testUnknownCompatibleBuildReadsCacheWithoutRefreshing() async throws {
         let f = try RPCFixture(); defer { f.clean() }
+        try f.writeBuild(version: "1.5.0-beta.1", commit: String(repeating: "b", count: 40), daemon: 130)
+        f.statusVersion = "1.5.0-beta.1"
         try f.serve { request in
-            XCTFail("An older build cannot guarantee a provider-scoped refresh")
+            XCTAssertEqual(request["method"] as? String, "accounts.list")
+            let params = request["params"] as? [String: Bool]
+            XCTAssertEqual(params, ["refreshUsage": false, "refreshStaleUsage": false])
             return f.response(request, result: Self.cachedResult)
         }
-        do { _ = try await f.client.refreshClaudeSnapshot(); XCTFail("accepted unsupported refresh") }
-        catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
-        XCTAssertEqual(f.statusRequestCount, 0)
+        let snapshot = try await f.client.readCachedSnapshot()
+        XCTAssertEqual(snapshot.accounts.map(\.id), ["account-1"])
+        XCTAssertEqual(f.statusRequestCount, 1)
+    }
+
+    func testOlderBuildCanIgnoreProviderRefreshAndReturnItsCache() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        try f.serve { request in
+            XCTAssertEqual(request["method"] as? String, "accounts.list")
+            let params = request["params"] as? [String: Any]
+            // Older Orca schemas strip refreshProvider and use these flags.
+            XCTAssertEqual(params?["refreshUsage"] as? Bool, false)
+            XCTAssertEqual(params?["refreshStaleUsage"] as? Bool, false)
+            return f.response(request, result: Self.cachedResult)
+        }
+        let snapshot = try await f.client.refreshClaudeSnapshot()
+        XCTAssertEqual(snapshot.usageByAccountID["account-1"]?.observedAt, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(f.statusRequestCount, 1)
     }
 
     func testReadUsesTheSameDiscoverySnapshotAfterStatus() async throws {
@@ -232,14 +251,16 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
     func testRejectsAuthenticatedRuntimeVersionOrProtocolDriftBeforeRead() async throws {
         for mode in ["version", "protocol"] {
             let f = try RPCFixture(); defer { f.clean() }
-            f.statusVersion = mode == "version" ? "1.4.228" : "1.4.229"
-            f.statusProtocol = mode == "protocol" ? 2 : 3
+            try f.writeBuild(version: "1.5.0")
+            f.statusVersion = mode == "version" ? "1.5.1" : "1.5.0"
+            f.statusProtocol = mode == "protocol" ? 4 : 3
             try f.serve { request in
                 XCTFail("unsupported runtime must not receive an account read")
                 return f.response(request, result: [:])
             }
             do { _ = try await f.client.readCachedSnapshot(); XCTFail("accepted incompatible runtime") }
             catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+            XCTAssertEqual(f.statusRequestCount, 1)
         }
     }
 
