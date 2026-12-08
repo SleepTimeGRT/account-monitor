@@ -69,6 +69,44 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(f.statusRequestCount, 1)
     }
 
+    func testUnauditedBuildIsAcceptedOptimisticallyForEveryProvider() async throws {
+        for provider in UsageProvider.allCases {
+            let f = try RPCFixture(); defer { f.clean() }
+            try f.writeBuild(version: "9.9.999", commit: String(repeating: "c", count: 40), daemon: 999)
+            f.statusVersion = "9.9.999"
+            f.statusProtocol = 4
+            try f.serve { request in
+                let params = request["params"] as? [String: Any]
+                XCTAssertEqual(params?["refreshProvider"] as? String, provider.rawValue)
+                XCTAssertEqual(params?["refreshUsage"] as? Bool, false)
+                XCTAssertEqual(params?["refreshStaleUsage"] as? Bool, false)
+                return f.response(request, result: Self.cachedResult)
+            }
+            let snapshot = try await f.client.refreshSnapshot(provider: provider)
+            XCTAssertEqual(snapshot.accounts.count, 1)
+            XCTAssertEqual(f.statusRequestCount, 1)
+        }
+    }
+
+    func testBuildIdentityMismatchIsStillRejectedBeforeAccountRequest() async throws {
+        for mode in ["appId", "platform", "format", "commit"] {
+            let f = try RPCFixture(); defer { f.clean() }
+            switch mode {
+            case "appId": try f.writeBuild(appId: "com.example.impostor")
+            case "platform": try f.writeBuild(platform: "linux")
+            case "format": try f.writeBuild(formatVersion: 2)
+            default: try f.writeBuild(commit: "not-a-commit")
+            }
+            try f.serve { request in
+                XCTFail("an unidentified build must not receive an account request")
+                return f.response(request, result: Self.cachedResult)
+            }
+            do { _ = try await f.client.refreshClaudeSnapshot(); XCTFail("accepted \(mode)") }
+            catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+            XCTAssertEqual(f.statusRequestCount, 0)
+        }
+    }
+
     func testReadUsesTheSameDiscoverySnapshotAfterStatus() async throws {
         let f = try RPCFixture(); defer { f.clean() }
         f.afterStatus = {
@@ -186,7 +224,7 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
             let f = try RPCFixture(); defer { f.clean() }
             try f.serve { f.response($0, result: [:]) }
             switch mode {
-            case "build": try f.writeBuild(commit: "unsupported")
+            case "build": try f.writeBuild(appId: "com.example.impostor")
             case "pid": try f.writeMetadata(pid: 2_000_000_000)
             case "metadataMode": chmod(f.metadata.path, 0o644)
             case "directoryMode": chmod(f.root.path, 0o777)
@@ -253,7 +291,7 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
             let f = try RPCFixture(); defer { f.clean() }
             try f.writeBuild(version: "1.5.0")
             f.statusVersion = mode == "version" ? "1.5.1" : "1.5.0"
-            f.statusProtocol = mode == "protocol" ? 4 : 3
+            f.statusProtocol = mode == "protocol" ? 2 : 3  // newer protocols are accepted optimistically
             try f.serve { request in
                 XCTFail("unsupported runtime must not receive an account read")
                 return f.response(request, result: [:])
@@ -303,8 +341,9 @@ private final class RPCFixture: @unchecked Sendable {
         try writeJSON(["version": 1, "accountId": "account-1", "runtime": "host"], to: base.appendingPathComponent("profile.json"))
         return home
     }
-    func writeBuild(version: String = "1.4.229", commit: String = "37c314bcc96063c42c468e564df2c34bac8ef8a1", daemon: Int = 48) throws {
-        try writeJSON(["formatVersion": 1, "appId": "com.stablyai.orca", "version": version, "commit": commit, "platform": "darwin", "daemonProtocolVersion": daemon], to: buildManifest)
+    func writeBuild(version: String = "1.4.229", commit: String = "37c314bcc96063c42c468e564df2c34bac8ef8a1", daemon: Int = 48,
+                    appId: String = "com.stablyai.orca", platform: String = "darwin", formatVersion: Int = 1) throws {
+        try writeJSON(["formatVersion": formatVersion, "appId": appId, "version": version, "commit": commit, "platform": platform, "daemonProtocolVersion": daemon], to: buildManifest)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: buildManifest.path)
     }
     func writeMetadata(pid: Int32 = getpid(), endpoint: String? = nil) throws {

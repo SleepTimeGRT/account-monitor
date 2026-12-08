@@ -1,6 +1,6 @@
 # account-monitor
 
-A native macOS menu bar app that displays Claude account usage through a locally running Orca desktop app and opens a separate Chrome session for each account.
+A native macOS menu bar app that displays Claude, Codex and Antigravity subscription usage, including earned reset credits, through a locally running Orca desktop app and opens a separate Chrome session for each account.
 
 ## Requirements
 
@@ -27,17 +27,25 @@ The build script produces an ad-hoc-signed app for the build Mac's architecture.
 3. Read usage, reset times and original observation timestamps in the dashboard or menu bar.
 4. Choose **Orca에서 새로 조회** when you want to request another refresh.
 
-On opening, the app reads Orca's existing local snapshot. When every account is visible, it then asks Orca to refresh Claude usage and repeats the request for stale or missing observations, subject to a cooldown. **Orca에서 새로 조회** requests a manual refresh under the same condition. After a completed request, the app displays the snapshot returned by Orca.
+On opening, the app reads Orca's existing local snapshot, then asks Orca to refresh Claude, Codex and Antigravity usage, one provider-scoped request each, and repeats the request for providers whose observations are stale or missing, or whose last refresh failed, subject to a cooldown. **Orca에서 새로 조회** requests a manual refresh. A failed refresh for one provider marks only that provider's rows as previous observations. After a completed request, the app displays the snapshot returned by Orca.
 
-While any hidden-account preference is saved, automatic and manual actions read the existing cache only. The refresh button becomes **캐시 다시 읽기**. The supported Orca interface refreshes all Claude accounts together, so Account Monitor pauses provider refresh requests to keep hidden accounts out of its requests. Orca can still refresh accounts through its own polling or user actions.
+Orca refreshes all accounts of a provider together. While a provider has a hidden-account preference, Account Monitor reads that provider from the existing cache only and does not send its provider refresh; other providers keep refreshing. When every provider is paused this way, the refresh button becomes **캐시 다시 읽기**. Orca can still refresh accounts through its own polling or user actions.
 
 Missing, unsupported or unparseable quota remains unknown. A failed refresh preserves the last observation with its original timestamp and age. Reading the cache again does not make an old observation recent.
 
-Account Monitor checks the running Orca desktop app against its installed version and local RPC protocol 3. Compatible updates work without a build allowlist. If an older runtime ignores the Claude-specific refresh option, it returns its existing cache with the original observation timestamps. If Orca changes its local protocol or account response format, Account Monitor may need an update.
+Account Monitor checks the running Orca desktop app against its installed version and local RPC protocol 3 or later. Compatible updates work without a build allowlist. If an older runtime ignores the provider-specific refresh option, it returns its existing cache with the original observation timestamps. If Orca changes its local protocol or account response format, Account Monitor may need an update. Cache reads and Claude, Codex and Antigravity refresh were checked against Orca desktop 1.4.297.
+
+## Providers and reset credits
+
+- **Claude**: 5-hour, weekly and weekly Fable windows from Orca-managed accounts or the system default login. Plan IDs follow Anthropic's current names (`max_5x` → Max, `max_20x` → Ultra), as Orca does.
+- **해당 없음**: when a complete, successful reading omits a window (for example, Ultra has no 5-hour window), the window is shown as not applicable rather than unknown. A failed, empty or untimed reading keeps missing windows as **확인 불가**.
+- **Codex**: weekly (and 5-hour when reported) windows. A reading is assigned to the account slot Orca says it read (`readingAccount`); a null slot is the system default login.
+- **Antigravity**: weekly window and model buckets for saved accounts, or the active login when no accounts are saved.
+- **리셋권**: Codex `rateLimitResetCredits` and Claude `claudeResetGrants` (Orca reports Claude grants only while a window is exhausted). Counts and the next expiry are display-only; the app never redeems a credit. Unreported credits are shown as unknown, never zero.
 
 ## Open an account in Chrome
 
-Expand an account in the dashboard or menu bar, then choose **Chrome에서 열기**. The app opens the Claude website in external Google Chrome with a persistent data directory assigned to that account identity. Opening the same account again reuses that directory, while other account identities use separate directories.
+Expand an account in the dashboard or menu bar, then choose **Chrome에서 열기**. The app opens the Claude website (or the Codex website for Codex rows; Antigravity rows have no web shortcut) in external Google Chrome with a persistent data directory assigned to that account identity. Opening the same account again reuses that directory, while other account identities use separate directories.
 
 Complete web sign-in in the Chrome window. Chrome retains its own cookies and website sessions so you can keep several accounts open together. A new account directory may need its first sign-in. This release uses its own directories, so sign-in may also be needed when moving from an earlier build's browser profiles.
 
@@ -55,7 +63,7 @@ Choose **계정 숨기기** in the expanded row to remove that account from the 
 
 Preferences, local display state and dedicated Chrome data directories stay in the user's macOS application data directories. The app passes the selected directory to Chrome, which owns its contents and handles web authentication. CLI authentication and account management are handled by the official CLI and Orca. Automatic and manual provider refresh requests are performed by Orca. Keep credentials, browser profiles and machine-specific settings outside this checkout.
 
-When every account is visible, the app automatically asks Orca to query Claude usage, so opening it can trigger provider requests through Orca. These implementation boundaries do not establish provider permission. Anthropic's permission for this integration has not been confirmed.
+When a provider has no hidden accounts, the app automatically asks Orca to query its usage, so opening it can trigger provider requests through Orca. These implementation boundaries do not establish provider permission. The providers' permission for this integration has not been confirmed.
 
 ## Development
 

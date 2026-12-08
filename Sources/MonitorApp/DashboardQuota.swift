@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import MonitorCore
 
 /// CLI and Orca use different IDs for the same quota windows.
@@ -20,6 +21,22 @@ enum DashboardQuota {
 
     static func fable(in usage: UsageSnapshot?) -> QuotaWindow? {
         usage?.windows.first { fableIDs.contains($0.id) }
+    }
+
+    static let notApplicable = "해당 없음"
+
+    /// Text for a missing window. A complete reading without the window means the plan has no such limit;
+    /// Fable is Claude-only; anything else stays unknown.
+    static func absentText(_ orcaID: String, row: AccountRow) -> String {
+        if row.usage?.absentWindowIDs.contains(orcaID) == true { return notApplicable }
+        if orcaID == "fableWeekly", row.provider != .claude { return "—" }
+        return "확인 불가"
+    }
+
+    static func absentHelp(_ orcaID: String, row: AccountRow) -> String? {
+        guard row.usage?.absentWindowIDs.contains(orcaID) == true else { return nil }
+        let name = orcaID == "session" ? "5시간" : (orcaID == "fableWeekly" ? "주간 Fable" : "이")
+        return "최근 정상 조회에 \(name) 한도가 없어요. 이 플랜에는 해당 한도가 적용되지 않습니다."
     }
 
     static func remainingPercent(_ window: QuotaWindow) -> String {
@@ -60,11 +77,120 @@ enum DashboardWeeklyReset {
         return reset
     }
 
+    private static let seoul = TimeZone(identifier: "Asia/Seoul")!
+
+    /// KST midnights strictly after `now` within the horizon.
+    static func dayTicks(after now: Date) -> [Date] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = seoul
+        var ticks: [Date] = []
+        var day = calendar.startOfDay(for: now)
+        while let next = calendar.date(byAdding: .day, value: 1, to: day), next <= now.addingTimeInterval(horizon) {
+            ticks.append(next); day = next
+        }
+        return ticks
+    }
+
+    static func dayLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.timeZone = seoul
+        formatter.dateFormat = "MM/dd(E)"
+        return formatter.string(from: date)
+    }
+
     static func label(_ date: Date, includeTime: Bool = true) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ko_KR")
         formatter.timeZone = TimeZone(identifier: "Asia/Seoul")
         formatter.dateFormat = includeTime ? "MM/dd HH:mm" : "MM/dd"
         return formatter.string(from: date)
+    }
+}
+
+/// Earned usage-limit resets (Codex reset credits, Claude reset grants). Unknown stays unknown, never zero.
+enum ResetCreditsLabel {
+    static func count(_ credits: ResetCredits?) -> String? {
+        credits.map { "\($0.availableCount)장" }
+    }
+
+    static func absent(_ provider: UsageProvider) -> String {
+        switch provider {
+        case .claude: "—"
+        case .codex: "확인 불가"
+        case .antigravity: "—"
+        }
+    }
+
+    static func help(_ provider: UsageProvider) -> String {
+        switch provider {
+        case .claude: "Claude 리셋권은 한도를 모두 썼을 때만 Orca가 확인합니다."
+        case .codex: "Orca가 Codex 리셋권을 아직 보고하지 않았습니다."
+        case .antigravity: "Antigravity는 리셋권이 없습니다."
+        }
+    }
+
+    static func expiry(_ credits: ResetCredits?, now: Date) -> String? {
+        guard let credits, credits.availableCount > 0, let next = credits.nextExpiresAt, next > now else { return nil }
+        return "\(DashboardWeeklyReset.label(next)) 만료"
+    }
+}
+
+/// One reset point on the shared 7-day axis.
+struct ResetTimelineMarker: Identifiable {
+    let id: String
+    let title: String
+    let date: Date
+    let kind: DashboardWeeklyReset.Kind
+    let color: Color
+    let isPrevious: Bool
+    let observedAt: Date
+    let help: String
+
+    @MainActor
+    static func markers(for rows: [AccountRow], now: Date, refreshFailed: (UsageProvider) -> Bool) -> [ResetTimelineMarker] {
+        rows.enumerated().flatMap { index, row -> [ResetTimelineMarker] in
+            guard !row.needsSignIn, let usage = row.usage else { return [] }
+            let previous = refreshFailed(row.provider) || usage.isStale(at: now)
+            let title = timelineTitle(row, among: rows)
+            return DashboardWeeklyReset.events(in: usage, now: now).map { event in
+                ResetTimelineMarker(id: "\(row.id)|\(event.kind.rawValue)",
+                                    title: event.kind == .fable ? "\(title) Fable" : title,
+                                    date: event.date, kind: event.kind,
+                                    color: QuotaMeterTrack.accountColor(index), isPrevious: previous,
+                                    observedAt: usage.observedAt,
+                                    help: [row.name, previous ? "이전 관측 · \(DashboardWeeklyReset.label(usage.observedAt)) KST" : nil]
+                                        .compactMap { $0 }.joined(separator: "\n"))
+            }
+        }.sorted { $0.date < $1.date }
+    }
+
+    /// Short axis label: the provider plus whatever distinguishes this row (plan, then account name).
+    static func timelineTitle(_ row: AccountRow, among rows: [AccountRow]) -> String {
+        let siblings = rows.filter { $0.provider == row.provider }
+        let plan = row.usage?.planLabel(for: row.provider)
+        if siblings.count == 1 { return [row.provider.title, plan].compactMap { $0 }.joined(separator: " ") }
+        let samePlan = siblings.filter { $0.usage?.planLabel(for: $0.provider) == plan }.count > 1
+        if let plan, !samePlan { return "\(row.provider.title) \(plan)" }
+        return "\(row.provider.title) · \(row.compactName)"
+    }
+}
+
+/// Stacks axis labels so neighbours never overlap: lane 0 sits nearest the axis.
+enum ResetTimelineLayout {
+    static func lanes(for positions: [CGFloat], labelWidth: CGFloat, gap: CGFloat = 8) -> [Int] {
+        var laneRightEdges: [CGFloat] = []
+        var result = Array(repeating: 0, count: positions.count)
+        for index in positions.indices.sorted(by: { positions[$0] < positions[$1] }) {
+            let left = positions[index] - labelWidth / 2
+            if let lane = laneRightEdges.firstIndex(where: { $0 + gap <= left }) {
+                result[index] = lane
+                laneRightEdges[lane] = left + labelWidth
+            } else {
+                result[index] = laneRightEdges.count
+                laneRightEdges.append(left + labelWidth)
+            }
+        }
+        return result
     }
 }

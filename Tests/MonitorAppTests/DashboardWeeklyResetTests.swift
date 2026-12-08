@@ -62,4 +62,22 @@ final class DashboardWeeklyResetTests: XCTestCase {
             XCTAssertTrue(DashboardWeeklyReset.events(in: usage, now: now).isEmpty)
         }
     }
+
+    func testTimelineLabelsStackOnlyWhenTheyWouldOverlap() {
+        // Positions in points; labels are 100pt wide.
+        XCTAssertEqual(ResetTimelineLayout.lanes(for: [0, 300, 600], labelWidth: 100), [0, 0, 0])
+        XCTAssertEqual(ResetTimelineLayout.lanes(for: [100, 150, 200, 400], labelWidth: 100), [0, 1, 2, 0])
+        // Unsorted input keeps its own order in the result.
+        XCTAssertEqual(ResetTimelineLayout.lanes(for: [150, 100], labelWidth: 100), [1, 0])
+    }
+
+    func testDayTicksAreKSTMidnightsWithinSevenDays() {
+        // 2026-12-08 14:17 KST
+        let now = Date(timeIntervalSince1970: 1_796_707_020)
+        let ticks = DashboardWeeklyReset.dayTicks(after: now)
+        XCTAssertEqual(ticks.count, 7)
+        XCTAssertEqual(DashboardWeeklyReset.dayLabel(ticks[0]), "12/09(수)")
+        XCTAssertEqual(DashboardWeeklyReset.label(ticks[0]), "12/09 00:00")
+        XCTAssertTrue(ticks.allSatisfy { $0 > now && $0 <= now + DashboardWeeklyReset.horizon })
+    }
 }

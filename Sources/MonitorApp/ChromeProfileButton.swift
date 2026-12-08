@@ -1,8 +1,10 @@
+import MonitorCore
 import SwiftUI
 
 struct ChromeProfileButton: View {
     let accountID: String
     let email: String
+    var provider: UsageProvider = .claude
 
     @State private var isOpening = false
     @State private var errorMessage: String?
@@ -15,7 +17,7 @@ struct ChromeProfileButton: View {
                 Task {
                     defer { isOpening = false }
                     do {
-                        try await ChromeAccountBrowser.open(accountID: accountID, email: email)
+                        try await ChromeAccountBrowser.open(accountID: accountID, email: email, provider: provider)
                     } catch {
                         errorMessage = (error as? LocalizedError)?.errorDescription
                             ?? "계정별 Chrome 창을 열지 못했습니다."
@@ -26,7 +28,7 @@ struct ChromeProfileButton: View {
             }
             .buttonStyle(.borderless)
             .disabled(isOpening)
-            .accessibilityHint("이 계정의 전용 Chrome 프로필에서 Claude 웹을 엽니다.")
+            .accessibilityHint("이 계정의 전용 Chrome 프로필에서 \(provider.title) 웹을 엽니다.")
 
             if let errorMessage {
                 Text(errorMessage).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

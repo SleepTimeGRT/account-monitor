@@ -18,14 +18,18 @@ public struct OrcaLocalRPCClient: Sendable {
     let userDataDirectory: URL
     let socketDirectory: URL
     let timeout: TimeInterval
+    /// Provider refreshes wait for network probes (Codex inactive homes can be slow).
+    let refreshTimeout: TimeInterval
     private let fixtureRuntimeExecutable: URL?
     public init(orcaExecutable: URL, userDataDirectory: URL? = nil) {
         let root = userDataDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/orca")
         self.orcaExecutable = orcaExecutable; self.userDataDirectory = root; self.socketDirectory = root; self.timeout = 10
+        self.refreshTimeout = 60
         self.fixtureRuntimeExecutable = nil
     }
     init(orcaExecutable: URL, userDataDirectory: URL, socketDirectory: URL, timeout: TimeInterval, fixtureRuntimeExecutable: URL) {
         self.orcaExecutable = orcaExecutable; self.userDataDirectory = userDataDirectory; self.socketDirectory = socketDirectory; self.timeout = timeout
+        self.refreshTimeout = timeout
         self.fixtureRuntimeExecutable = fixtureRuntimeExecutable
     }
     /// Reads Orca's existing snapshot without asking any provider for new usage.
@@ -33,10 +37,15 @@ public struct OrcaLocalRPCClient: Sendable {
         try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false])
     }
 
-    /// Requests an Orca refresh of active and inactive Claude accounts.
+    /// Asks Orca to refresh one provider's active and inactive accounts, then returns the full snapshot.
+    /// Builds are accepted optimistically; a build without provider-scoped refresh rejects the request remotely.
+    public func refreshSnapshot(provider: UsageProvider) async throws -> OrcaSnapshot {
+        try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false, "refreshProvider": provider.rawValue],
+                           timeout: refreshTimeout)
+    }
+
     public func refreshClaudeSnapshot() async throws -> OrcaSnapshot {
-        // Older Orca hosts strip refreshProvider and fall back to refreshUsage.
-        try await snapshot(params: ["refreshUsage": false, "refreshStaleUsage": false, "refreshProvider": "claude"])
+        try await refreshSnapshot(provider: .claude)
     }
 
     /// Resolves an existing host-managed profile without reading Claude authentication data.
@@ -70,8 +79,8 @@ public struct OrcaLocalRPCClient: Sendable {
         return home
     }
 
-    private func snapshot(params: [String: Any]) async throws -> OrcaSnapshot {
-        let result = try await call("accounts.list", params: params)
+    private func snapshot(params: [String: Any], timeout: TimeInterval? = nil) async throws -> OrcaSnapshot {
+        let result = try await call("accounts.list", params: params, timeout: timeout)
         return try OrcaSnapshotParser.parse(result: result)
     }
 
@@ -167,21 +176,21 @@ public struct OrcaLocalRPCClient: Sendable {
         let status = try rpc(discovery, method: "status.get", params: nil)
         guard status["runtimeId"] as? String == discovery.runtimeID,
               status["appVersion"] as? String == discovery.build.version,
-              status["runtimeProtocolVersion"] as? Int == 3,
+              let runtimeProtocol = status["runtimeProtocolVersion"] as? Int, runtimeProtocol >= 3,
               status["hostPlatform"] as? String == "darwin" else { throw OrcaRPCError.validation }
         // Refuse normal bundle replacement during the probe before the account method is sent.
         guard try validateBuild() == discovery.build else { throw OrcaRPCError.validation }
         try validateBundleAge(runtimeStartedAt: discovery.startedAt, processStartedAt: discovery.processStartedAt)
     }
 
-    private func call(_ method: String, params: [String: Any]) async throws -> [String: Any] {
+    private func call(_ method: String, params: [String: Any], timeout: TimeInterval? = nil) async throws -> [String: Any] {
         let discovery = try discover()
         try verifyRuntimeStatus(discovery)
         // Keep the authenticated status and the operation bound to the same discovery snapshot.
-        return try rpc(discovery, method: method, params: params)
+        return try rpc(discovery, method: method, params: params, timeout: timeout)
     }
 
-    private func rpc(_ discovery: Discovery, method: String, params: [String: Any]?) throws -> [String: Any] {
+    private func rpc(_ discovery: Discovery, method: String, params: [String: Any]?, timeout: TimeInterval? = nil) throws -> [String: Any] {
         let id = UUID().uuidString
         let request: Data
         do {
@@ -190,7 +199,7 @@ public struct OrcaLocalRPCClient: Sendable {
             request = try JSONSerialization.data(withJSONObject: object) + Data([10])
         }
         catch { throw OrcaRPCError.validation }
-        let response = try OrcaLocalSocket.exchange(endpoint: discovery.endpoint, pid: discovery.pid, executable: discovery.executable, request: request, timeout: timeout)
+        let response = try OrcaLocalSocket.exchange(endpoint: discovery.endpoint, pid: discovery.pid, executable: discovery.executable, request: request, timeout: timeout ?? self.timeout)
         guard let object = try? JSONSerialization.jsonObject(with: response) as? [String: Any],
               object["id"] as? String == id, let ok = object["ok"] as? Bool else { throw OrcaRPCError.transport }
         let metadata = object["_meta"] as? [String: Any]

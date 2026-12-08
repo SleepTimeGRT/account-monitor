@@ -9,24 +9,15 @@ struct DashboardView: View {
 
     private let accountWidth: CGFloat = 192
     private let columnSpacing: CGFloat = 24
+    private let resetCreditWidth: CGFloat = 104
 
     var body: some View {
         // An account refresh can finish between timeline ticks.
         let now = max(referenceDate, Date.now)
         let selected = model.selectedAccount
-        let resets = model.rows.enumerated().compactMap { index, row -> WeeklyResetRow? in
-            guard !row.needsSignIn, let usage = row.usage else { return nil }
-            let events = DashboardWeeklyReset.events(in: usage, now: now).sorted { $0.date < $1.date }
-            guard let earliest = events.first else { return nil }
-            let previousObservation = model.notice != nil || usage.isStale(at: now)
-            return WeeklyResetRow(id: row.id, name: row.compactName, events: events, earliest: earliest.date,
-                                  color: QuotaMeterTrack.accountColor(index), observedAt: previousObservation ? usage.observedAt : nil)
-        }.sorted { $0.earliest < $1.earliest }
-        let nextOverall = resets.compactMap { row in
-            row.events.first { $0.kind == .overall }.map { event in
-                (name: row.name, date: event.date, observedAt: row.observedAt)
-            }
-        }.min { $0.date < $1.date }
+        let markers = ResetTimelineMarker.markers(for: model.rows, now: now) { model.refreshFailed(for: $0) }
+        let nextOverall = markers.first { $0.kind == .overall }
+            .map { (name: $0.title, date: $0.date, observedAt: $0.isPrevious ? $0.observedAt : nil) }
 
         VStack(spacing: 0) {
             header
@@ -43,7 +34,7 @@ struct DashboardView: View {
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                     }
                     comparison(selectedID: selected?.id, now: now)
-                    WeeklyResetTimeline(rows: resets, now: now)
+                    WeeklyResetTimeline(markers: markers, now: now)
                 }
                 .padding(24)
             }
@@ -74,12 +65,10 @@ struct DashboardView: View {
             SettingsLink { Image(systemName: "gearshape").font(.title3) }
                 .buttonStyle(.borderless).help("설정").accessibilityLabel("설정")
             Button { Task { await model.requestOrcaRefresh() } } label: {
-                Label(model.hasHiddenAccounts ? "캐시 다시 읽기" : "Orca에서 새로 조회", systemImage: "arrow.clockwise")
+                Label(model.refreshButtonTitle, systemImage: "arrow.clockwise")
             }
             .disabled(model.isRefreshing)
-            .help(model.hasHiddenAccounts
-                  ? "숨긴 계정을 새로 조회하지 않도록 Orca에 저장된 캐시만 읽습니다."
-                  : "Orca에 Claude 사용량 갱신을 요청합니다.")
+            .help(model.refreshButtonHelp)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
@@ -87,32 +76,23 @@ struct DashboardView: View {
 
     private func overview(selected: AccountRow?, next: (name: String, date: Date, observedAt: Date?)?, now: Date) -> some View {
         HStack(alignment: .top, spacing: columnSpacing) {
-            if let selected {
-                metric("Orca 선택 계정", value: selected.compactName, detail: "Orca 선택")
-                quotaMetric("5시간 남음", kind: .fiveHour, row: selected, now: now)
-                quotaMetric("주간 전체 남음", kind: .weekly, row: selected, now: now)
-            } else {
-                metric("표시된 계정", value: "\(model.rows.count)", detail: "")
-            }
+            // Which account Orca uses is already marked on each row; the summary stays provider-neutral.
+            metric("표시된 계정", value: "\(model.rows.count)개",
+                   detail: model.providerSections.map { "\($0.provider.title) \($0.entries.count)" }.joined(separator: " · "))
             metric("가장 가까운 주간 전체 리셋", value: next.map { DashboardWeeklyReset.label($0.date) } ?? "—",
                    detail: next.map { $0.observedAt == nil ? $0.name : "\($0.name) · 이전 관측" } ?? "확인된 일정 없음",
                    subdued: next?.observedAt != nil)
+            let credits = model.rows.compactMap { row in row.usage?.resetCredits.map { (row.provider, $0.availableCount) } }
+            let byProvider = UsageProvider.allCases.compactMap { provider -> String? in
+                let counts = credits.filter { $0.0 == provider }.map(\.1)
+                return counts.isEmpty ? nil : "\(provider.title) \(counts.reduce(0, +))"
+            }
+            metric("사용 가능한 리셋권", value: credits.isEmpty ? "—" : "\(credits.map(\.1).reduce(0, +))장",
+                   detail: byProvider.isEmpty ? "확인된 리셋권 없음" : byProvider.joined(separator: " · "))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 14)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func quotaMetric(_ title: String, kind: PrimaryQuota, row: AccountRow, now: Date) -> some View {
-        let window = kind.window(in: row.usage)
-        let cached = model.notice != nil || row.quotaNeedsRefresh(at: now)
-        let detail: String
-        if cached {
-            detail = "이전 관측"
-        } else {
-            detail = resetCaption(window, usage: row.usage, now: now) ?? "확인 불가"
-        }
-        return metric(title, value: window.map(DashboardQuota.remainingPercent) ?? "—", detail: detail, subdued: cached)
     }
 
     private func metric(_ title: String, value: String, detail: String, subdued: Bool = false) -> some View {
@@ -134,33 +114,52 @@ struct DashboardView: View {
                 HStack(spacing: columnSpacing) {
                     Text("계정").frame(width: accountWidth, alignment: .leading)
                     ForEach(["5시간", "주간 전체", "주간 Fable"], id: \.self) { Text($0).frame(maxWidth: .infinity, alignment: .leading) }
+                    Text("리셋권").frame(width: resetCreditWidth, alignment: .leading)
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
 
-                ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                    let color = QuotaMeterTrack.accountColor(index)
-                    let isSelected = selectedID == row.id
-                    let cached = model.notice != nil || row.quotaNeedsRefresh(at: now)
-                    let fable = DashboardQuota.fable(in: row.usage)
-                    HStack(spacing: columnSpacing) {
-                        accountButton(row, color: color, isSelected: isSelected, cached: cached)
-                            .frame(width: accountWidth, alignment: .leading)
-                        quotaCell(PrimaryQuota.fiveHour.window(in: row.usage), title: "5시간", row: row, color: color, now: now, cached: cached)
-                        quotaCell(PrimaryQuota.weekly.window(in: row.usage), title: "주간 전체", row: row, color: color, now: now, cached: cached)
-                        quotaCell(fable, title: "주간 Fable", row: row, color: color, now: now, cached: cached)
+                // Rows inside a provider are separated by spacing only; a rule marks each new provider.
+                ForEach(Array(model.providerSections.enumerated()), id: \.element.id) { sectionIndex, section in
+                    if sectionIndex > 0 {
+                        Divider().padding(.top, 8)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(isSelected ? color.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    if expandedAccount == row.id {
-                        DashboardAccountDetails(model: model, row: row, referenceDate: now)
-                            .padding(.horizontal, 12).padding(.bottom, 10)
+                    Text(section.provider.title)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 2) {
+                    ForEach(section.entries) { entry in
+                        let row = entry.row
+                        let color = QuotaMeterTrack.accountColor(entry.index)
+                        let isSelected = row.isSelected && (row.provider != .claude || selectedID == row.id)
+                        let cached = model.isCached(row, at: now)
+                        let fable = DashboardQuota.fable(in: row.usage)
+                        HStack(spacing: columnSpacing) {
+                            accountButton(row, color: color, isSelected: isSelected, cached: cached)
+                                .frame(width: accountWidth, alignment: .leading)
+                            quotaCell(PrimaryQuota.fiveHour.window(in: row.usage), title: "5시간", row: row, color: color, now: now, cached: cached,
+                                      absentID: "session")
+                            quotaCell(PrimaryQuota.weekly.window(in: row.usage), title: "주간 전체", row: row, color: color, now: now, cached: cached,
+                                      absentID: "weekly")
+                            quotaCell(fable, title: "주간 Fable", row: row, color: color, now: now, cached: cached,
+                                      absentID: "fableWeekly")
+                            resetCreditCell(row, now: now, cached: cached)
+                                .frame(width: resetCreditWidth, alignment: .leading)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(isSelected ? color.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        if expandedAccount == row.id {
+                            DashboardAccountDetails(model: model, row: row, referenceDate: now)
+                                .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 8)
+                        }
                     }
-                    Divider()
+                    }
                 }
             }
-            Text("시간은 리셋까지 남은 시간 · 잔여 5% 이하는 빨간색 · 이전 관측은 다시 확인이 필요한 값")
+            Text("시간은 리셋까지 남은 시간 · 잔여 5% 이하는 빨간색 · 이전 관측은 다시 확인이 필요한 값 · 리셋권은 Orca가 보고한 사용 가능 개수")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -174,7 +173,7 @@ struct DashboardView: View {
                 RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.compactName).font(.headline).lineLimit(1)
-                    let status = [isSelected ? "Orca 선택" : nil,
+                    let status = [row.usage?.planLabel(for: row.provider), isSelected ? "Orca 선택" : nil,
                                   row.needsSignIn ? "로그인 필요" : nil,
                                   cached && row.usage != nil ? "이전 관측" : nil]
                         .compactMap { $0 }.joined(separator: " · ")
@@ -195,8 +194,9 @@ struct DashboardView: View {
     }
 
     private func quotaCell(_ window: QuotaWindow?, title: String, row: AccountRow, color: Color,
-                           now: Date, cached: Bool, absent: String = "확인 불가") -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+                           now: Date, cached: Bool, absentID: String) -> some View {
+        let absent = DashboardQuota.absentText(absentID, row: row)
+        return VStack(alignment: .leading, spacing: 3) {
             if let window {
                 HStack(spacing: 8) {
                     QuotaMeterTrack(remainingPercent: window.remainingPercent,
@@ -211,6 +211,7 @@ struct DashboardView: View {
                         .map { "\(DashboardWeeklyReset.label($0)) KST" } ?? "")
             } else {
                 Text(absent).font(.callout).foregroundStyle(.secondary)
+                    .help(DashboardQuota.absentHelp(absentID, row: row) ?? "")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,113 +221,131 @@ struct DashboardView: View {
             .compactMap { $0 }.joined(separator: ", "))
     }
 
+    private func resetCreditCell(_ row: AccountRow, now: Date, cached: Bool) -> some View {
+        let credits = row.usage?.resetCredits
+        let count = ResetCreditsLabel.count(credits)
+        let expiry = ResetCreditsLabel.expiry(credits, now: now)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(count ?? ResetCreditsLabel.absent(row.provider))
+                .font(count == nil ? .callout : .callout.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(count == nil || cached ? .secondary : .primary)
+            if let expiry {
+                Text(expiry).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .help(count == nil ? ResetCreditsLabel.help(row.provider) : (expiry.map { "다음 리셋권 \($0)" } ?? ""))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(["리셋권", count ?? ResetCreditsLabel.absent(row.provider), expiry].compactMap { $0 }.joined(separator: ", "))
+    }
+
     private func resetCaption(_ window: QuotaWindow?, usage: UsageSnapshot?, now: Date) -> String? {
         guard let window, let usage else { return nil }
         return QuotaResetLabel.countdown(for: window, observedAt: usage.observedAt, now: now)
     }
 }
 
-private struct WeeklyResetRow: Identifiable {
-    let id: String
-    let name: String
-    let events: [DashboardWeeklyReset.Event]
-    let earliest: Date
-    let color: Color
-    let observedAt: Date?
-
-    var markerColor: Color { color.opacity(observedAt == nil ? 1 : 0.5) }
-}
-
 private struct WeeklyResetTimeline: View {
-    let rows: [WeeklyResetRow]
+    let markers: [ResetTimelineMarker]
     let now: Date
-    private let labelWidth: CGFloat = 220
+
+    @State private var width: CGFloat = 800
+    private let labelWidth: CGFloat = 132
+    private let laneHeight: CGFloat = 38
+    private let inset: CGFloat = 28
 
     var body: some View {
+        let lanes = ResetTimelineLayout.lanes(for: markers.map { position($0.date) }, labelWidth: labelWidth)
+        let laneCount = (lanes.max() ?? -1) + 1
+        let axisY = CGFloat(laneCount) * laneHeight + 14
         VStack(alignment: .leading, spacing: 8) {
-            Text("주간 한도 리셋 · 앞으로 7일")
+            Text("주간 한도가 다시 차는 때 · 앞으로 7일")
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            if rows.isEmpty {
+            if markers.isEmpty {
                 Text("표시할 주간 리셋 일정이 없어요.")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                VStack(spacing: 6) {
-                    HStack(spacing: 18) {
-                        Text("리셋 시각 (KST)").frame(width: labelWidth, alignment: .leading)
-                        GeometryReader { proxy in
-                            ForEach(0...7, id: \.self) { day in
-                                Text(day == 0 ? "지금" : DashboardWeeklyReset.label(now + Double(day) * 86_400, includeTime: false))
-                                    .position(x: axisPosition(Double(day) / 7, width: proxy.size.width), y: 9)
-                            }
-                        }.frame(height: 18).accessibilityHidden(true)
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
-                    ForEach(rows) { row in
-                        HStack(spacing: 18) {
-                            HStack(spacing: 8) {
-                                Circle().fill(row.markerColor).frame(width: 8, height: 8)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.name).fontWeight(.medium).lineLimit(1)
-                                    if let observedAt = row.observedAt {
-                                        Text("이전 관측").foregroundStyle(.secondary)
-                                            .help("마지막 관측 · \(DashboardWeeklyReset.label(observedAt)) KST")
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    ForEach(row.events, id: \.kind) { event in
-                                        let date = DashboardWeeklyReset.label(event.date)
-                                        Text(event.kind == .fable ? "Fable \(date)" : row.events.count > 1 ? "전체 \(date)" : date)
-                                    }
-                                }
-                                .monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                            }
-                            .frame(width: labelWidth)
-                            GeometryReader { proxy in
-                                let start = axisPosition(0, width: proxy.size.width)
-                                let end = axisPosition(1, width: proxy.size.width)
-                                Path { path in
-                                    path.move(to: CGPoint(x: start, y: 9))
-                                    path.addLine(to: CGPoint(x: end, y: 9))
-                                    for day in 0...7 {
-                                        let x = axisPosition(Double(day) / 7, width: proxy.size.width)
-                                        path.move(to: CGPoint(x: x, y: 6))
-                                        path.addLine(to: CGPoint(x: x, y: 12))
-                                    }
-                                }
-                                .stroke(.quaternary, lineWidth: 1)
-                                let separation = row.events.last.map { $0.date.timeIntervalSince(row.earliest) } ?? 0
-                                let markersOverlap = row.events.count > 1 && separation / DashboardWeeklyReset.horizon * (end - start) < 12
-                                ForEach(row.events, id: \.kind) { event in
-                                    let offset: CGFloat = event.kind == .fable ? 5 : -5
-                                    resetMarker(event.kind, color: row.markerColor)
-                                        .position(x: axisPosition(event.date.timeIntervalSince(now) / DashboardWeeklyReset.horizon, width: proxy.size.width),
-                                                  y: markersOverlap ? 9 + offset : 9)
-                                }
-                            }
-                            .frame(height: 18).accessibilityHidden(true)
+                ZStack(alignment: .topLeading) {
+                    axis(y: axisY)
+                    // Stems first, so every label and marker sits on top of the lines.
+                    ForEach(Array(markers.enumerated()), id: \.element.id) { index, marker in
+                        let x = position(marker.date)
+                        Path { path in
+                            path.move(to: CGPoint(x: x, y: labelCenter(lanes[index], axisY: axisY) + 15))
+                            path.addLine(to: CGPoint(x: x, y: axisY))
                         }
-                        .font(.caption)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("weekly-reset-row")
+                        .stroke(marker.color.opacity(marker.isPrevious ? 0.35 : 0.8), lineWidth: lanes[index] == 0 ? 1 : 1.5)
+                    }
+                    ForEach(Array(markers.enumerated()), id: \.element.id) { index, marker in
+                        let x = position(marker.date)
+                        VStack(spacing: 1) {
+                            Text(marker.title).font(.caption.weight(.semibold)).lineLimit(1)
+                            Text(DashboardWeeklyReset.label(marker.date)).font(.caption2).monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 4))
+                        .frame(width: labelWidth)
+                        .opacity(marker.isPrevious ? 0.55 : 1)
+                        .position(x: min(max(x, labelWidth / 2), max(labelWidth / 2, width - labelWidth / 2)),
+                                  y: labelCenter(lanes[index], axisY: axisY))
+                        .help(marker.help)
+                        resetMarker(marker)
+                            .position(x: x, y: axisY)
+                            .accessibilityElement()
+                            .accessibilityLabel("\(marker.title), \(DashboardWeeklyReset.label(marker.date)) KST 리셋\(marker.isPrevious ? ", 이전 관측" : "")")
                     }
                 }
-                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: axisY + 30)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 0 { width = $0 } }
+                .padding(.horizontal, 12).padding(.vertical, 12)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                Text("시각은 KST · 마름모는 주간 Fable 한도 · 흐린 표시는 이전 관측")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
+    private func labelCenter(_ lane: Int, axisY: CGFloat) -> CGFloat {
+        axisY - 14 - CGFloat(lane) * laneHeight - laneHeight / 2
+    }
+
+    private func axis(y: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Path { path in
+                path.move(to: CGPoint(x: inset, y: y))
+                path.addLine(to: CGPoint(x: width - inset, y: y))
+                for tick in DashboardWeeklyReset.dayTicks(after: now) {
+                    let x = position(tick)
+                    path.move(to: CGPoint(x: x, y: y - 4))
+                    path.addLine(to: CGPoint(x: x, y: y + 4))
+                }
+            }
+            .stroke(.tertiary, lineWidth: 1.5)
+            Text("지금").font(.caption.weight(.semibold))
+                .position(x: inset, y: y + 18)
+            ForEach(DashboardWeeklyReset.dayTicks(after: now), id: \.self) { tick in
+                Text(DashboardWeeklyReset.dayLabel(tick)).font(.caption).foregroundStyle(.secondary)
+                    .position(x: position(tick), y: y + 18)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder
-    private func resetMarker(_ kind: DashboardWeeklyReset.Kind, color: Color) -> some View {
-        if kind == .fable {
-            Rectangle().fill(color).frame(width: 6, height: 6).rotationEffect(.degrees(45))
+    private func resetMarker(_ marker: ResetTimelineMarker) -> some View {
+        let color = marker.color.opacity(marker.isPrevious ? 0.45 : 1)
+        if marker.kind == .fable {
+            Rectangle().fill(color).frame(width: 9, height: 9).rotationEffect(.degrees(45))
+                .overlay(Rectangle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5).rotationEffect(.degrees(45)))
         } else {
-            Circle().fill(color).frame(width: 9, height: 9)
+            Circle().fill(color).frame(width: 13, height: 13)
+                .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 2))
         }
     }
 
-    private func axisPosition(_ fraction: Double, width: CGFloat) -> CGFloat {
-        22 + fraction * max(0, width - 44)
+    private func position(_ date: Date) -> CGFloat {
+        let fraction = min(max(date.timeIntervalSince(now) / DashboardWeeklyReset.horizon, 0), 1)
+        return inset + fraction * max(0, width - inset * 2)
     }
 }

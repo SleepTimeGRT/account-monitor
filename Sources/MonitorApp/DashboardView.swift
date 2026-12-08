@@ -14,6 +14,10 @@ struct DashboardAccountDetails: View {
                 if usage.observedAt.timeIntervalSince1970 > 0 {
                     Text("마지막 관측 · \(DashboardWeeklyReset.label(usage.observedAt)) KST")
                 }
+                if let credits = usage.resetCredits {
+                    Text(["리셋권 \(credits.availableCount)장", ResetCreditsLabel.expiry(credits, now: referenceDate).map { "다음 \($0)" }]
+                        .compactMap { $0 }.joined(separator: " · "))
+                }
                 ForEach(usage.windows.filter { !DashboardQuota.comparisonIDs.contains($0.id) }) { window in
                     HStack {
                         Text(window.title)
@@ -42,8 +46,8 @@ struct AccountActionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 16) {
-                if let email = row.chromeEmail {
-                    ChromeProfileButton(accountID: row.id, email: email).id(email)
+                if row.canOpenChrome, let email = row.chromeEmail {
+                    ChromeProfileButton(accountID: row.id, email: email, provider: row.provider).id(email)
                 }
                 if row.canOpenCLI {
                     Button {

@@ -20,7 +20,7 @@ final class CacheOnlyMonitorTests: XCTestCase {
         )
         let requests = RequestCounter()
         let model = MonitorModel(orcaExecutable: "/fixture/orca", readSnapshot: { _ in snapshot },
-                                 requestSnapshot: { _ in await requests.record(); return snapshot },
+                                 requestSnapshot: { _, _ in await requests.record(); return snapshot },
                                  now: { observedAt })
 
         await model.refreshAutomatically()
@@ -46,7 +46,7 @@ final class CacheOnlyMonitorTests: XCTestCase {
         let requests = RequestCounter()
         let model = MonitorModel(
             orcaExecutable: "/fixture/orca", readSnapshot: { _ in snapshot },
-            requestSnapshot: { _ in await requests.record(); throw URLError(.timedOut) },
+            requestSnapshot: { _, _ in await requests.record(); throw URLError(.timedOut) },
             now: { currentDate }
         )
 
@@ -57,12 +57,14 @@ final class CacheOnlyMonitorTests: XCTestCase {
         await model.refreshAutomatically()
         currentDate = originalDate + 602
         await model.refreshAutomatically()
+        // Each refresh round asks Orca once per provider (Claude, Codex, Antigravity).
+        let providers = UsageProvider.allCases.count
         let automaticCount = await requests.count
-        XCTAssertEqual(automaticCount, 2)
+        XCTAssertEqual(automaticCount, 2 * providers)
 
         await model.requestOrcaRefresh()
         let totalCount = await requests.count
-        XCTAssertEqual(totalCount, 3)
+        XCTAssertEqual(totalCount, 3 * providers)
         XCTAssertEqual(model.selectedAccount?.usage?.observedAt, originalDate)
         XCTAssertNotNil(model.notice)
     }
@@ -81,10 +83,15 @@ final class CacheOnlyMonitorTests: XCTestCase {
         )
         let cacheReads = RequestCounter()
         let providerRequests = RequestCounter()
+        let otherProviderRequests = RequestCounter()
         let model = MonitorModel(
             orcaExecutable: "/fixture/orca", preferences: preferences,
             readSnapshot: { _ in await cacheReads.record(); return snapshot },
-            requestSnapshot: { _ in await providerRequests.record(); return snapshot }
+            // Only Claude has a hidden account; Codex and Antigravity keep refreshing.
+            requestSnapshot: { _, provider in
+                if provider == .claude { await providerRequests.record() } else { await otherProviderRequests.record() }
+                return snapshot
+            }
         )
 
         await model.refreshAutomatically(onLaunch: true)
@@ -95,6 +102,9 @@ final class CacheOnlyMonitorTests: XCTestCase {
         let blockedCount = await providerRequests.count
         XCTAssertEqual(passiveCount, 3)
         XCTAssertEqual(blockedCount, 0)
+        let otherCount = await otherProviderRequests.count
+        XCTAssertGreaterThan(otherCount, 0)
+        XCTAssertEqual(model.pausedProviders, [.claude])
         XCTAssertEqual(model.rows.map(\.id), ["managed:visible"])
         XCTAssertNil(model.notice)
 
@@ -117,7 +127,10 @@ final class CacheOnlyMonitorTests: XCTestCase {
         let requests = RequestCounter()
         let model = MonitorModel(orcaExecutable: "/fixture/orca", preferences: preferences,
                                  readSnapshot: { _ in snapshot },
-                                 requestSnapshot: { _ in await requests.record(); return snapshot })
+                                 requestSnapshot: { _, provider in
+                                     if provider == .claude { await requests.record() }
+                                     return snapshot
+                                 })
         await model.refreshAutomatically(onLaunch: true)
         await model.requestOrcaRefresh()
         XCTAssertTrue(model.rows.isEmpty)
@@ -138,6 +151,27 @@ final class CacheOnlyMonitorTests: XCTestCase {
         XCTAssertTrue(preferences.stringArray(forKey: "hiddenAccountIDs")?.isEmpty ?? true)
     }
 
+    func testHiddenCodexAccountPausesOnlyCodexRefresh() async throws {
+        let suite = "account-monitor-refresh-fixture-\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(["codex:managed:x"], forKey: "hiddenAccountIDs")
+        let codex = ProviderAccounts(provider: .codex,
+                                     accounts: [.init(id: "x", email: "x@example.test", needsSignIn: false, runtime: "host")],
+                                     usageByAccountID: [:], systemUsage: nil, selectedAccountID: nil)
+        let snapshot = OrcaSnapshot(accounts: [.init(id: "a", email: "a@example.test", needsSignIn: false, runtime: "host")],
+                                    usageByAccountID: [:], systemUsage: nil, selectedAccountID: "a", warnings: [], others: [codex])
+        let requested = ProviderRecorder()
+        let model = MonitorModel(orcaExecutable: "/fixture/orca", preferences: preferences,
+                                 readSnapshot: { _ in snapshot },
+                                 requestSnapshot: { _, provider in await requested.record(provider); return snapshot })
+        await model.requestOrcaRefresh()
+        let providers = await requested.providers
+        XCTAssertEqual(providers, [.claude, .antigravity])
+        XCTAssertEqual(model.pausedProviders, [.codex])
+        XCTAssertEqual(model.rows.map(\.id), ["managed:a"])
+    }
+
     func testCacheFailureDoesNotPublishAccountDetailsFromErrors() async {
         struct SensitiveError: LocalizedError {
             var errorDescription: String? { "raw runtime reply" }
@@ -151,6 +185,11 @@ final class CacheOnlyMonitorTests: XCTestCase {
         XCTAssertFalse(model.notice?.contains("raw runtime reply") == true)
         XCTAssertNil(model.lastCheckedAt)
     }
+}
+
+private actor ProviderRecorder {
+    private(set) var providers: [UsageProvider] = []
+    func record(_ provider: UsageProvider) { providers.append(provider) }
 }
 
 private actor RequestCounter {

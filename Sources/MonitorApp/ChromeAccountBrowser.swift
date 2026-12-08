@@ -2,12 +2,25 @@ import AppKit
 import CryptoKit
 import Darwin
 import Foundation
+import MonitorCore
+
+extension UsageProvider {
+    /// The provider's own website, opened in the account's dedicated Chrome profile.
+    var webURL: String? {
+        switch self {
+        case .claude: "https://claude.ai/"
+        case .codex: "https://chatgpt.com/codex"
+        case .antigravity: nil
+        }
+    }
+}
 
 struct ChromeAccountProfile {
     let directory: URL
+    let startURL: String
     private let root: URL
 
-    init(accountID: String, email: String, root: URL) throws {
+    init(accountID: String, email: String, root: URL, startURL: String = "https://claude.ai/") throws {
         let account = accountID.trimmingCharacters(in: .whitespacesAndNewlines)
         let identity = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !account.isEmpty, !identity.isEmpty, root.isFileURL, root.path.hasPrefix("/") else {
@@ -16,13 +29,14 @@ struct ChromeAccountProfile {
         // Length-prefix the fields so distinct identities cannot share an ambiguous key.
         let input = "\(account.utf8.count):\(account)\(identity.utf8.count):\(identity)"
         let key = SHA256.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined()
+        self.startURL = startURL
         self.root = root.standardizedFileURL
         directory = self.root.appendingPathComponent(key, isDirectory: true)
     }
 
     var arguments: [String] {
         ["--user-data-dir=\(directory.path)", "--no-first-run", "--no-default-browser-check",
-         "--new-window", "https://claude.ai/"]
+         "--new-window", startURL]
     }
 
     func prepare() throws {
@@ -96,7 +110,8 @@ enum ChromeAccountBrowserError: Error, LocalizedError {
 
 @MainActor
 enum ChromeAccountBrowser {
-    static func open(accountID: String, email: String, profileRoot: URL? = nil) async throws {
+    static func open(accountID: String, email: String, provider: UsageProvider = .claude, profileRoot: URL? = nil) async throws {
+        guard let startURL = provider.webURL else { throw ChromeAccountBrowserError.unavailable }
         let manager = FileManager.default
         let candidates = [
             URL(fileURLWithPath: "/Applications/Google Chrome.app", isDirectory: true),
@@ -108,7 +123,7 @@ enum ChromeAccountBrowser {
         }) else { throw ChromeAccountBrowserError.unavailable }
         let root = profileRoot ?? manager.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/account-monitor/Chrome Profiles", isDirectory: true)
-        let profile = try ChromeAccountProfile(accountID: accountID, email: email, root: root)
+        let profile = try ChromeAccountProfile(accountID: accountID, email: email, root: root, startURL: startURL)
         try profile.prepare()
 
         let options = NSWorkspace.OpenConfiguration()

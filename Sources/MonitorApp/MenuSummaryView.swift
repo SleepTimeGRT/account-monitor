@@ -21,7 +21,7 @@ struct MenuSummaryView: View {
                 Text("남은 한도").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if model.isRefreshing { ProgressView().controlSize(.small).accessibilityLabel("계정 확인 중") }
-                Text("Orca 계정 \(model.rows.count)개")
+                Text("계정 \(model.rows.count)개")
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
 
@@ -41,13 +41,11 @@ struct MenuSummaryView: View {
             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
 
             HStack {
-                Button(model.hasHiddenAccounts ? "캐시 다시 읽기" : "Orca에서 새로 조회") {
+                Button(model.refreshButtonTitle) {
                     Task { await model.requestOrcaRefresh() }
                 }
                 .disabled(model.isRefreshing)
-                .help(model.hasHiddenAccounts
-                      ? "숨긴 계정을 새로 조회하지 않도록 Orca에 저장된 캐시만 읽습니다."
-                      : "Orca에 Claude 사용량 갱신을 요청합니다.")
+                .help(model.refreshButtonHelp)
                 Spacer()
                 Button("종료") { NSApp.terminate(nil) }
             }
@@ -69,28 +67,41 @@ struct MenuSummaryView: View {
             .padding(.bottom, 6)
             Divider()
 
-            ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
-                let color = QuotaMeterTrack.accountColor(index)
-                let cached = model.notice != nil || row.quotaNeedsRefresh(at: now)
-                let fiveHour = PrimaryQuota.fiveHour.window(in: row.usage)
-                let weekly = PrimaryQuota.weekly.window(in: row.usage)
-                let fable = DashboardQuota.fable(in: row.usage)
-                let isExpanded = expandedAccount == row.id
-
-                HStack(spacing: columnSpacing) {
-                    accountButton(row, color: color, cached: cached, isExpanded: isExpanded)
-                        .frame(width: accountWidth, alignment: .leading)
-                    MenuQuotaCell(title: "5시간", window: fiveHour, color: color, cached: cached)
-                    MenuQuotaCell(title: "주간 전체", window: weekly, color: color, cached: cached)
-                    MenuQuotaCell(title: "주간 Fable", window: fable, color: color, cached: cached)
+            ForEach(Array(model.providerSections.enumerated()), id: \.element.id) { sectionIndex, section in
+                if sectionIndex > 0 {
+                    Divider().padding(.top, 4)
                 }
-                .padding(.vertical, 7)
+                Text(section.provider.title)
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8).padding(.bottom, 2)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(section.entries) { entry in
+                    let row = entry.row
+                    let color = QuotaMeterTrack.accountColor(entry.index)
+                    let cached = model.isCached(row, at: now)
+                    let fiveHour = PrimaryQuota.fiveHour.window(in: row.usage)
+                    let weekly = PrimaryQuota.weekly.window(in: row.usage)
+                    let fable = DashboardQuota.fable(in: row.usage)
+                    let isExpanded = expandedAccount == row.id
 
-                if isExpanded {
-                    accountDetails(row, quotas: [(fiveHour, "5시간"), (weekly, "주간 전체"), (fable, "주간 Fable")], now: now)
-                        .padding(.bottom, 8)
+                    HStack(spacing: columnSpacing) {
+                        accountButton(row, color: color, cached: cached, isExpanded: isExpanded)
+                            .frame(width: accountWidth, alignment: .leading)
+                        MenuQuotaCell(title: "5시간", window: fiveHour, color: color, cached: cached,
+                                      absent: DashboardQuota.absentText("session", row: row))
+                        MenuQuotaCell(title: "주간 전체", window: weekly, color: color, cached: cached,
+                                      absent: DashboardQuota.absentText("weekly", row: row))
+                        MenuQuotaCell(title: "주간 Fable", window: fable, color: color, cached: cached,
+                                      absent: DashboardQuota.absentText("fableWeekly", row: row))
+                    }
+                    .padding(.vertical, 7)
+
+                    if isExpanded {
+                        accountDetails(row, quotas: [(fiveHour, "5시간"), (weekly, "주간 전체"), (fable, "주간 Fable")], now: now)
+                            .padding(.bottom, 8)
+                    }
                 }
-                Divider()
             }
         }
     }
@@ -104,12 +115,18 @@ struct MenuSummaryView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.compactName).font(.callout.weight(.semibold)).lineLimit(1)
-                    let status = [row.isSelected ? "Orca 선택" : nil,
+                    let status = [row.usage?.planLabel(for: row.provider), row.isSelected ? "Orca 선택" : nil,
                                   row.needsSignIn ? "로그인 필요" : nil,
                                   cached && row.usage != nil ? "이전 관측" : nil]
                         .compactMap { $0 }.joined(separator: " · ")
                     if !status.isEmpty {
                         Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if let credits = row.usage?.resetCredits {
+                        Label("리셋권 \(credits.availableCount)", systemImage: "arrow.counterclockwise.circle")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(credits.availableCount > 0 ? Color.accentColor : .secondary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -136,6 +153,10 @@ struct MenuSummaryView: View {
                     if let window, let reset = QuotaResetLabel.countdown(for: window, observedAt: usage.observedAt, now: now) {
                         Text("\(title) 리셋 · \(reset)")
                     }
+                }
+                if let credits = usage.resetCredits {
+                    Text(["리셋권 \(credits.availableCount)장", ResetCreditsLabel.expiry(credits, now: now).map { "다음 \($0)" }]
+                        .compactMap { $0 }.joined(separator: " · "))
                 }
                 if usage.observedAt.timeIntervalSince1970 > 0 {
                     Text("마지막 관측 · \(DashboardWeeklyReset.label(usage.observedAt)) KST")
