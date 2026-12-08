@@ -15,8 +15,10 @@ struct SettingsView: View {
                 }
                 .disabled(model.isRefreshing)
 
-                if !model.hiddenAccounts.isEmpty {
+                if model.hasHiddenAccounts {
                     Section("숨긴 계정") {
+                        Text("숨긴 계정이 있는 동안에는 Orca 캐시만 읽습니다. 모두 다시 표시하면 사용량 갱신 요청을 재개합니다.")
+                            .font(.caption).foregroundStyle(.secondary)
                         ForEach(model.hiddenAccounts) { row in
                             HStack(spacing: 12) {
                                 Text(row.name).lineLimit(2).textSelection(.enabled)
@@ -25,6 +27,13 @@ struct SettingsView: View {
                                     model.setAccountHidden(row, hidden: false)
                                 }
                             }
+                        }
+                        if model.hiddenAccountCount > model.hiddenAccounts.count {
+                            Text("현재 Orca 목록에 없는 계정의 숨김 설정도 저장되어 있습니다.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Button("숨긴 계정 모두 다시 표시") {
+                            model.restoreAllHiddenAccounts()
                         }
                     }
                 }

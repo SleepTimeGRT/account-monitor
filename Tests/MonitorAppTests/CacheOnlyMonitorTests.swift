@@ -67,6 +67,77 @@ final class CacheOnlyMonitorTests: XCTestCase {
         XCTAssertNotNil(model.notice)
     }
 
+    func testHiddenPreferencesUsePassiveCacheForEveryTriggerUntilRestored() async throws {
+        let suite = "account-monitor-refresh-fixture-\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(["managed:hidden"], forKey: "hiddenAccountIDs")
+        let snapshot = OrcaSnapshot(
+            accounts: [
+                .init(id: "visible", email: "visible@example.test", needsSignIn: false, runtime: "host"),
+                .init(id: "hidden", email: "hidden@example.test", needsSignIn: false, runtime: "host")
+            ],
+            usageByAccountID: [:], systemUsage: nil, selectedAccountID: "visible", warnings: []
+        )
+        let cacheReads = RequestCounter()
+        let providerRequests = RequestCounter()
+        let model = MonitorModel(
+            orcaExecutable: "/fixture/orca", preferences: preferences,
+            readSnapshot: { _ in await cacheReads.record(); return snapshot },
+            requestSnapshot: { _ in await providerRequests.record(); return snapshot }
+        )
+
+        await model.refreshAutomatically(onLaunch: true)
+        await model.refreshAutomatically()
+        await model.requestOrcaRefresh()
+
+        let passiveCount = await cacheReads.count
+        let blockedCount = await providerRequests.count
+        XCTAssertEqual(passiveCount, 3)
+        XCTAssertEqual(blockedCount, 0)
+        XCTAssertEqual(model.rows.map(\.id), ["managed:visible"])
+        XCTAssertNil(model.notice)
+
+        model.setAccountHidden(try XCTUnwrap(model.hiddenAccounts.first), hidden: false)
+        XCTAssertEqual(model.rows.map(\.id), ["managed:visible", "managed:hidden"])
+        await model.requestOrcaRefresh()
+        let restoredCount = await providerRequests.count
+        XCTAssertEqual(restoredCount, 1)
+    }
+
+    func testAllHiddenOrMissingRosterStillBlocksProviderAndRestoreAllClearsPreference() async throws {
+        let suite = "account-monitor-refresh-fixture-\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(["managed:current", "managed:not-in-snapshot"], forKey: "hiddenAccountIDs")
+        let snapshot = OrcaSnapshot(
+            accounts: [.init(id: "current", email: "current@example.test", needsSignIn: false, runtime: "host")],
+            usageByAccountID: [:], systemUsage: nil, selectedAccountID: "current", warnings: []
+        )
+        let requests = RequestCounter()
+        let model = MonitorModel(orcaExecutable: "/fixture/orca", preferences: preferences,
+                                 readSnapshot: { _ in snapshot },
+                                 requestSnapshot: { _ in await requests.record(); return snapshot })
+        await model.refreshAutomatically(onLaunch: true)
+        await model.requestOrcaRefresh()
+        XCTAssertTrue(model.rows.isEmpty)
+        XCTAssertEqual(model.hiddenAccountCount, 2)
+
+        model.setAccountHidden(try XCTUnwrap(model.hiddenAccounts.first), hidden: false)
+        await model.requestOrcaRefresh()
+        let blockedCount = await requests.count
+        XCTAssertEqual(blockedCount, 0)
+        XCTAssertTrue(model.hasHiddenAccounts)
+        XCTAssertEqual(model.rows.map(\.id), ["managed:current"])
+
+        model.restoreAllHiddenAccounts()
+        await model.requestOrcaRefresh()
+        let restoredCount = await requests.count
+        XCTAssertEqual(restoredCount, 1)
+        XCTAssertFalse(model.hasHiddenAccounts)
+        XCTAssertTrue(preferences.stringArray(forKey: "hiddenAccountIDs")?.isEmpty ?? true)
+    }
+
     func testCacheFailureDoesNotPublishAccountDetailsFromErrors() async {
         struct SensitiveError: LocalizedError {
             var errorDescription: String? { "raw runtime reply" }

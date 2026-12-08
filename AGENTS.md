@@ -6,15 +6,17 @@ This repository owns the macOS app only. Read `README.md` before changing its be
 
 - Read the cached account and usage snapshot from the local Orca desktop runtime.
 - Cache reads must explicitly disable provider refresh, including stale-usage refresh. Preserve the original observation timestamp.
-- On opening, read the existing snapshot first, then request a Claude-specific provider refresh through Orca. Check the cache periodically and request refresh for stale or missing observations with a cooldown.
-- Support the explicit **Orca에서 새로 조회** action. Display the snapshot Orca returns after automatic or manual refresh requests complete.
+- On opening, read the existing snapshot first. When no hidden-account preferences are saved, request a Claude-specific provider refresh through Orca and refresh stale or missing observations with a cooldown.
+- While any hidden-account preference is saved, automatic and manual actions must use passive cache reads only. The supported Orca interface refreshes all Claude accounts together, so do not issue a provider refresh that could include a hidden account.
+- Support the explicit **Orca에서 새로 조회** action when no accounts are hidden and **캐시 다시 읽기** while hidden preferences exist. Display the returned snapshot and preserve its observation timestamps.
 - Preserve the last observation and its original timestamp when refresh fails. Present the observation age and error.
 - Automatic delegated refresh can trigger provider requests. Describe this behavior accurately and keep provider authorization separate from implementation claims.
 - Missing, invalid or unsupported quota remains unknown. Label stale observations with their original timestamps. Never infer zero or full quota from a failed read.
 - Claude sign-in is completed by the user through the official, unmodified Claude Code CLI. Keep authentication and account management in the CLI and Orca.
 - Do not read, copy, store or modify Claude credentials, OAuth tokens or browser cookies.
 - The explicit **CLI 열기** action may start the official, unmodified Claude executable in the in-app terminal using the verified Orca-managed configuration for the selected host account. For System Default, verify that the official CLI’s default configuration reports the same signed-in email as Orca before launching. Keep the process environment scoped and leave authentication and all input to the CLI and the user.
-- Store hidden-account preferences locally. Exclude hidden accounts from the dashboard, menu bar and usage summaries, with restoration available in Settings.
+- Store hidden-account preferences locally. Exclude hidden accounts from the dashboard, menu bar and usage summaries. Settings must restore individual accounts and clear all saved hidden preferences, including accounts missing from the current Orca list.
+- Resume Account Monitor provider refresh requests after all hidden preferences are cleared. Orca's independent polling remains under Orca's control.
 - The explicit **Chrome에서 열기** action may create a private local data directory for the selected Orca account identity and launch external Google Chrome with that directory. Keep the identity-to-directory mapping stable across opens and separate across accounts. Chrome owns the profile contents.
 - Let the user complete website sign-in in Chrome. Keep browser profile contents, imported profiles and login automation outside the app's access.
 - Do not query Claude web or OAuth endpoints, automate login pages or run model prompts to refresh usage.

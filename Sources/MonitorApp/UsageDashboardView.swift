@@ -66,9 +66,12 @@ struct DashboardView: View {
             SettingsLink { Image(systemName: "gearshape").font(.title3) }
                 .buttonStyle(.borderless).help("설정").accessibilityLabel("설정")
             Button { Task { await model.requestOrcaRefresh() } } label: {
-                Label("Orca에서 새로 조회", systemImage: "arrow.clockwise")
+                Label(model.hasHiddenAccounts ? "캐시 다시 읽기" : "Orca에서 새로 조회", systemImage: "arrow.clockwise")
             }
             .disabled(model.isRefreshing)
+            .help(model.hasHiddenAccounts
+                  ? "숨긴 계정을 새로 조회하지 않도록 Orca에 저장된 캐시만 읽습니다."
+                  : "Orca에 Claude 사용량 갱신을 요청합니다.")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)

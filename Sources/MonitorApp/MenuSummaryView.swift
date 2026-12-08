@@ -41,7 +41,13 @@ struct MenuSummaryView: View {
             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
 
             HStack {
-                Button("Orca에서 새로 조회") { Task { await model.requestOrcaRefresh() } }.disabled(model.isRefreshing)
+                Button(model.hasHiddenAccounts ? "캐시 다시 읽기" : "Orca에서 새로 조회") {
+                    Task { await model.requestOrcaRefresh() }
+                }
+                .disabled(model.isRefreshing)
+                .help(model.hasHiddenAccounts
+                      ? "숨긴 계정을 새로 조회하지 않도록 Orca에 저장된 캐시만 읽습니다."
+                      : "Orca에 Claude 사용량 갱신을 요청합니다.")
                 Spacer()
                 Button("종료") { NSApp.terminate(nil) }
             }

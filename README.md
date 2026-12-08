@@ -27,7 +27,9 @@ The build script produces an ad-hoc-signed app for the build Mac's architecture.
 3. Read usage, reset times and original observation timestamps in the dashboard or menu bar.
 4. Choose **Orca에서 새로 조회** when you want to request another refresh.
 
-On opening, the app first reads Orca's existing local snapshot, then asks Orca to refresh Claude usage. It periodically checks the snapshot and requests another refresh when observations are stale or missing, subject to a cooldown. **Orca에서 새로 조회** also requests a refresh manually. After a completed request, the app displays the snapshot returned by Orca.
+On opening, the app reads Orca's existing local snapshot. When every account is visible, it then asks Orca to refresh Claude usage and repeats the request for stale or missing observations, subject to a cooldown. **Orca에서 새로 조회** requests a manual refresh under the same condition. After a completed request, the app displays the snapshot returned by Orca.
+
+While any hidden-account preference is saved, automatic and manual actions read the existing cache only. The refresh button becomes **캐시 다시 읽기**. The supported Orca interface refreshes all Claude accounts together, so Account Monitor pauses provider refresh requests to keep hidden accounts out of its requests. Orca can still refresh accounts through its own polling or user actions.
 
 Missing, unsupported or unparseable quota remains unknown. A failed refresh preserves the last observation with its original timestamp and age. Reading the cache again does not make an old observation recent.
 
@@ -47,13 +49,13 @@ Collapsed rows use shorter names when accounts share an email domain and the sho
 
 **CLI 열기** opens the official Claude CLI in an in-app terminal. Orca-managed accounts use their existing Orca configuration. For System Default, the app checks that the official CLI’s default configuration is signed in to the email Orca reports before opening it. Install the official Claude Code CLI first. The terminal starts in a dedicated local working directory. Use the CLI’s own interface to sign in if needed.
 
-Choose **계정 숨기기** in the expanded row to remove that account from the dashboard, menu bar, and summaries on this Mac. Use **다시 표시** in Settings to restore it. This preference lives locally and does not change the Orca account.
+Choose **계정 숨기기** in the expanded row to remove that account from the dashboard, menu bar, and summaries on this Mac. Use **다시 표시** in Settings to restore an account, or **숨긴 계정 모두 다시 표시** to clear all saved hidden-account preferences, including accounts absent from the current Orca list. Provider refresh requests resume after every hidden preference has been cleared. These preferences live locally and do not change the Orca account.
 
 ## Local data
 
 Preferences, local display state and dedicated Chrome data directories stay in the user's macOS application data directories. The app passes the selected directory to Chrome, which owns its contents and handles web authentication. CLI authentication and account management are handled by the official CLI and Orca. Automatic and manual provider refresh requests are performed by Orca. Keep credentials, browser profiles and machine-specific settings outside this checkout.
 
-The app automatically asks Orca to query Claude usage, so opening it can trigger provider requests through Orca. These implementation boundaries do not establish provider permission. Anthropic's permission for this integration has not been confirmed.
+When every account is visible, the app automatically asks Orca to query Claude usage, so opening it can trigger provider requests through Orca. These implementation boundaries do not establish provider permission. Anthropic's permission for this integration has not been confirmed.
 
 ## Development
 

@@ -44,11 +44,13 @@ final class MonitorModel: ObservableObject {
 
     private static let hiddenPreference = "hiddenAccountIDs"
     private let preferences: UserDefaults
-    private var hiddenIDs: Set<String>
+    @Published private var hiddenIDs: Set<String>
     private var allRows: [AccountRow] = []
     private let terminalWindows = ClaudeTerminalWindows()
 
     var hiddenAccounts: [AccountRow] { allRows.filter { hiddenIDs.contains($0.preferenceID) } }
+    var hasHiddenAccounts: Bool { !hiddenIDs.isEmpty }
+    var hiddenAccountCount: Int { hiddenIDs.count }
 
     private enum RefreshTrigger {
         case launch, periodic, manual
@@ -122,6 +124,15 @@ final class MonitorModel: ObservableObject {
     func setAccountHidden(_ row: AccountRow, hidden: Bool) {
         if hidden { hiddenIDs.insert(row.preferenceID) }
         else { hiddenIDs.remove(row.preferenceID) }
+        persistAccountVisibility()
+    }
+
+    func restoreAllHiddenAccounts() {
+        hiddenIDs.removeAll()
+        persistAccountVisibility()
+    }
+
+    private func persistAccountVisibility() {
         preferences.set(hiddenIDs.sorted(), forKey: Self.hiddenPreference)
         updateVisibleRows()
     }
@@ -172,7 +183,8 @@ final class MonitorModel: ObservableObject {
     }
 
     private func update(trigger: RefreshTrigger) async {
-        guard !isRefreshing else { return }
+        guard !isRefreshing, !isShuttingDown else { return }
+        let cacheOnlyAtStart = hasHiddenAccounts
         isRefreshing = true
         defer { isRefreshing = false }
 
@@ -182,7 +194,7 @@ final class MonitorModel: ObservableObject {
             return
         }
 
-        if trigger != .manual {
+        if trigger != .manual || cacheOnlyAtStart {
             do {
                 let snapshot = try await readSnapshot(executable)
                 guard !Task.isCancelled else { return }
@@ -194,6 +206,8 @@ final class MonitorModel: ObservableObject {
             }
         }
 
+        // Orca refreshes the entire provider, including accounts hidden here.
+        guard !cacheOnlyAtStart, !hasHiddenAccounts, !isShuttingDown, !Task.isCancelled else { return }
         let updatedAt = now()
         let elapsed = lastRequestAt.map { updatedAt.timeIntervalSince($0) }
         let canRequest = elapsed.map { $0 < 0 || $0 >= requestInterval } ?? true
