@@ -11,6 +11,9 @@ final class DashboardWeeklyResetTests: XCTestCase {
         for (fableDate, expectedKinds, expectedDates) in [
             (fable, [DashboardWeeklyReset.Kind.overall, .fable], [overall, fable]),
             (overall, [.overall], [overall]),
+            (overall - 1, [.overall], [overall]),
+            (overall + 1, [.overall], [overall]),
+            (overall - 60, [.overall, .fable], [overall, overall - 60]),
             (now, [.overall], [overall]),
             (now + 8 * 86_400, [.overall], [overall])
         ] {

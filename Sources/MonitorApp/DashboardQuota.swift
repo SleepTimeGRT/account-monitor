@@ -29,6 +29,8 @@ enum DashboardQuota {
 
 enum DashboardWeeklyReset {
     static let horizon: TimeInterval = 7 * 86_400
+    // Orca can report the same reset a second apart across a minute boundary.
+    private static let coincidentResetTolerance: TimeInterval = 1
 
     enum Kind: String {
         case overall, fable
@@ -46,7 +48,9 @@ enum DashboardWeeklyReset {
 
         var events: [Event] = []
         if let overall { events.append(Event(kind: .overall, date: overall)) }
-        if let fable, fable != overall { events.append(Event(kind: .fable, date: fable)) }
+        if let fable, overall.map({ abs(fable.timeIntervalSince($0)) > coincidentResetTolerance }) ?? true {
+            events.append(Event(kind: .fable, date: fable))
+        }
         return events
     }
 
