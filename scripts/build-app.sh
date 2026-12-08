@@ -6,6 +6,8 @@ binary_dir="$(swift build -c release --show-bin-path)"
 app_dir="${MONITOR_APP_OUTPUT:-$PWD/dist/account-monitor.app}"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp "$binary_dir/AccountMonitor" "$app_dir/Contents/MacOS/AccountMonitor"
+# Remove debug symbols that preserve absolute paths from the build machine.
+/usr/bin/strip -S "$app_dir/Contents/MacOS/AccountMonitor"
 cp Resources/Info.plist "$app_dir/Contents/Info.plist"
 cp Resources/AppIcon.icns "$app_dir/Contents/Resources/AppIcon.icns"
 cp Resources/StatusBarIcon.png "$app_dir/Contents/Resources/StatusBarIcon.png"
