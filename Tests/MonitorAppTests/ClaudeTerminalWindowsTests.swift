@@ -32,6 +32,23 @@ final class ClaudeTerminalConfigurationTests: XCTestCase {
         XCTAssertEqual(environment["TERM"], "xterm-256color")
     }
 
+    func testSystemIdentityMatchesOnlyDirectClaudeSubscription() {
+        let expected = "one@example.test"
+        let accepted = Data(#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":" One@Example.test "}"#.utf8)
+        XCTAssertTrue(ClaudeTerminalConfiguration.matchesSystemIdentity(accepted, expectedEmail: expected))
+        for json in [
+            #"{"loggedIn":false,"authMethod":"claude.ai","email":"one@example.test"}"#,
+            #"{"loggedIn":true,"authMethod":"api_key","email":"one@example.test"}"#,
+            #"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock","email":"one@example.test"}"#,
+            #"{"loggedIn":true,"authMethod":"claude.ai","email":"two@example.test"}"#,
+            #"{"loggedIn":true,"authMethod":"claude.ai","email":""}"#,
+            #"{}"#
+        ] {
+            XCTAssertFalse(ClaudeTerminalConfiguration.matchesSystemIdentity(Data(json.utf8), expectedEmail: expected))
+        }
+        XCTAssertFalse(ClaudeTerminalConfiguration.matchesSystemIdentity(accepted, expectedEmail: " "))
+    }
+
     func testExecutableDiscoveryRejectsShellWrapper() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

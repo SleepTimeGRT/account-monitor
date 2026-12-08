@@ -35,6 +35,19 @@ final class AccountListPresentationTests: XCTestCase {
         XCTAssertEqual(reloaded.selectedAccount?.id, "managed:a")
     }
 
+    func testSystemDefaultNeedsKnownEmailToOfferCLI() async {
+        for email in [nil, "system@example.test"] as [String?] {
+            let snapshot = OrcaSnapshot(accounts: [], usageByAccountID: [:],
+                                        systemUsage: UsageSnapshot(windows: [], observedAt: .now, source: "orca", email: email),
+                                        selectedAccountID: nil, warnings: [])
+            let model = MonitorModel(orcaExecutable: "/fixture/orca",
+                                     readSnapshot: { _ in snapshot }, requestSnapshot: { _ in snapshot })
+            await model.refreshAutomatically()
+            XCTAssertEqual(model.selectedAccount?.canOpenCLI, email != nil)
+            XCTAssertNil(model.selectedAccount?.orcaAccountID)
+        }
+    }
+
     private func makeModel(accounts: [OrcaAccount], defaults: UserDefaults? = nil) async throws -> MonitorModel {
         let snapshot = OrcaSnapshot(accounts: accounts, usageByAccountID: [:], systemUsage: nil,
                                     selectedAccountID: accounts.first?.id, warnings: [])

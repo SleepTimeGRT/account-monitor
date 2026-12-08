@@ -45,7 +45,7 @@ struct AccountActionsView: View {
                 if let email = row.chromeEmail {
                     ChromeProfileButton(accountID: row.id, email: email).id(email)
                 }
-                if row.orcaAccountID != nil, row.chromeEmail != nil {
+                if row.canOpenCLI {
                     Button {
                         Task { await model.openCLI(row) }
                     } label: {

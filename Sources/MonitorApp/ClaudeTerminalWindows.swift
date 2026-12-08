@@ -4,7 +4,7 @@ import Foundation
 import SwiftTerm
 
 enum ClaudeTerminalError: Error, LocalizedError {
-    case executableUnavailable, configurationUnavailable, workspaceUnavailable, launchFailed
+    case executableUnavailable, configurationUnavailable, workspaceUnavailable, launchFailed, identityMismatch
 
     var errorDescription: String? {
         switch self {
@@ -12,11 +12,115 @@ enum ClaudeTerminalError: Error, LocalizedError {
         case .configurationUnavailable: "이 계정의 Orca CLI 설정 폴더를 확인할 수 없습니다."
         case .workspaceUnavailable: "CLI 작업 폴더를 준비할 수 없습니다."
         case .launchFailed: "Claude CLI를 시작하지 못했습니다."
+        case .identityMismatch: "기본 CLI의 로그인 계정이 Orca 계정과 일치하는지 확인할 수 없습니다."
         }
     }
 }
 
 enum ClaudeTerminalConfiguration {
+    @MainActor
+    static func verifiedSystemConfigDirectory(expectedEmail: String) async throws -> URL {
+        guard !expectedEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ClaudeTerminalError.identityMismatch
+        }
+        let directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true)
+        try validateSystemDirectory(directory)
+        let binary = try executable()
+        let childEnvironment = environment(configDirectory: directory)
+        let workspace = try workspace()
+        let task = Task.detached(priority: .userInitiated) {
+            try captureAuthStatus(executable: binary, environment: childEnvironment, workspace: workspace)
+        }
+        let data = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
+        try validateSystemDirectory(directory)
+        guard matchesSystemIdentity(data, expectedEmail: expectedEmail) else {
+            throw ClaudeTerminalError.identityMismatch
+        }
+        return directory
+    }
+
+    static func matchesSystemIdentity(_ data: Data, expectedEmail: String) -> Bool {
+        let expected = expectedEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !expected.isEmpty, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["loggedIn"] as? Bool == true,
+              (object["authMethod"] as? String)?.lowercased() == "claude.ai",
+              let email = object["email"] as? String,
+              email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == expected else { return false }
+        if let provider = object["apiProvider"] {
+            guard (provider as? String)?.lowercased() == "firstparty" else { return false }
+        }
+        return true
+    }
+
+    private static func validateSystemDirectory(_ directory: URL) throws {
+        var attributes = stat()
+        guard lstat(directory.path, &attributes) == 0,
+              attributes.st_mode & S_IFMT == S_IFDIR,
+              attributes.st_uid == geteuid(), attributes.st_mode & 0o022 == 0 else {
+            throw ClaudeTerminalError.configurationUnavailable
+        }
+    }
+
+    private static func captureAuthStatus(executable: URL, environment: [String: String], workspace: URL) throws -> Data {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = executable
+        process.arguments = ["auth", "status", "--json"]
+        process.environment = environment
+        process.currentDirectoryURL = workspace
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() }
+        catch { throw ClaudeTerminalError.identityMismatch }
+        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        defer {
+            if process.isRunning {
+                process.terminate()
+                let deadline = Date().addingTimeInterval(0.25)
+                while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+            process.waitUntilExit()
+            try? pipe.fileHandleForReading.close()
+            try? pipe.fileHandleForWriting.close()
+        }
+        guard fcntl(descriptor, F_SETFL, O_NONBLOCK) != -1 else {
+            throw ClaudeTerminalError.identityMismatch
+        }
+        let deadline = Date().addingTimeInterval(8)
+        var result = Data()
+        var observedExit = false
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            try Task.checkCancellation()
+            guard Date() < deadline else { throw ClaudeTerminalError.identityMismatch }
+            let count = read(descriptor, &buffer, buffer.count)
+            if count > 0 {
+                guard result.count + count <= 65_536 else { throw ClaudeTerminalError.identityMismatch }
+                result.append(buffer, count: count)
+                continue
+            }
+            if !process.isRunning {
+                if observedExit { break }
+                observedExit = true
+                continue
+            }
+            guard count == 0 || errno == EAGAIN || errno == EINTR else {
+                throw ClaudeTerminalError.identityMismatch
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw ClaudeTerminalError.identityMismatch }
+        return result
+    }
+
     static func environment(configDirectory: URL, inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let allowed = ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"]
         var result = inherited.filter { allowed.contains($0.key) }

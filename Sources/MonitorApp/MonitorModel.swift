@@ -9,6 +9,7 @@ struct AccountRow: Identifiable {
     let orcaAccountID: String?
     var shortName: String? = nil
     var compactName: String { shortName ?? name }
+    var canOpenCLI: Bool { chromeEmail != nil && (orcaAccountID != nil || id == "system") }
     let needsSignIn: Bool
     let usage: UsageSnapshot?
     let isSelected: Bool
@@ -129,7 +130,7 @@ final class MonitorModel: ObservableObject {
     func cliError(for id: String) -> String? { cliErrors[id] }
 
     func openCLI(_ row: AccountRow) async {
-        guard !isShuttingDown, let accountID = row.orcaAccountID, let email = row.chromeEmail,
+        guard !isShuttingDown, row.canOpenCLI, let email = row.chromeEmail,
               rows.contains(where: { $0.id == row.id && $0.chromeEmail == email }),
               openingCLI.insert(row.id).inserted else { return }
         cliErrors.removeValue(forKey: row.id)
@@ -140,13 +141,19 @@ final class MonitorModel: ObservableObject {
             cliErrors[row.id] = "Orca를 실행한 뒤 CLI를 열어 주세요."
             return
         }
-        let orca = OrcaLocalRPCClient(orcaExecutable: URL(fileURLWithPath: executable))
         let configDirectory: URL
         do {
-            configDirectory = try await orca.verifiedClaudeConfigDirectory(accountID: accountID, expectedEmail: email)
+            if let accountID = row.orcaAccountID {
+                let orca = OrcaLocalRPCClient(orcaExecutable: URL(fileURLWithPath: executable))
+                configDirectory = try await orca.verifiedClaudeConfigDirectory(accountID: accountID, expectedEmail: email)
+            } else {
+                configDirectory = try await ClaudeTerminalConfiguration.verifiedSystemConfigDirectory(expectedEmail: email)
+            }
         } catch {
             if !Task.isCancelled {
-                cliErrors[row.id] = "Orca에서 이 계정의 CLI 프로필을 확인할 수 없습니다."
+                cliErrors[row.id] = row.id == "system"
+                    ? "기본 Claude CLI에서 이 계정의 로그인을 확인할 수 없습니다."
+                    : "Orca에서 이 계정의 CLI 프로필을 확인할 수 없습니다."
             }
             return
         }
