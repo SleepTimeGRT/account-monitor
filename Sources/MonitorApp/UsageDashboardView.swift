@@ -250,13 +250,20 @@ private struct WeeklyResetTimeline: View {
 
     @State private var width: CGFloat = 800
     private let labelWidth: CGFloat = 132
-    private let laneHeight: CGFloat = 38
+    private let laneHeight: CGFloat = 36
+    private let labelHalfHeight: CGFloat = 15
+    private let bendStep: CGFloat = 5
     private let inset: CGFloat = 28
 
     var body: some View {
-        let lanes = ResetTimelineLayout.lanes(for: markers.map { position($0.date) }, labelWidth: labelWidth)
-        let laneCount = (lanes.max() ?? -1) + 1
-        let axisY = CGFloat(laneCount) * laneHeight + 14
+        let positions = markers.map { position($0.date) }
+        let placements = ResetTimelineLayout.place(positions, labelWidth: labelWidth, width: width)
+        let laneCount = (placements.map(\.lane).max() ?? -1) + 1
+        let maxLevel = placements.indices.filter { abs(placements[$0].labelX - positions[$0]) >= 1 }
+            .map { placements[$0].bendLevel }.max() ?? -1
+        // Room between the labels and the axis for the connectors' horizontal runs.
+        let connectorZone = 10 + CGFloat(maxLevel + 1) * bendStep
+        let axisY = 4 + CGFloat(laneCount) * laneHeight + connectorZone
         VStack(alignment: .leading, spacing: 8) {
             Text("주간 한도가 다시 차는 때 · 앞으로 7일")
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
@@ -266,17 +273,26 @@ private struct WeeklyResetTimeline: View {
             } else {
                 ZStack(alignment: .topLeading) {
                     axis(y: axisY)
-                    // Stems first, so every label and marker sits on top of the lines.
+                    // Connectors first, so every label and marker sits on top of the lines.
                     ForEach(Array(markers.enumerated()), id: \.element.id) { index, marker in
+                        let placement = placements[index]
                         let x = position(marker.date)
+                        let labelBottom = labelCenter(placement.lane, axisY: axisY, connectorZone: connectorZone) + labelHalfHeight
+                        let bendY = axisY - connectorZone + 4 + CGFloat(placement.bendLevel) * bendStep
                         Path { path in
-                            path.move(to: CGPoint(x: x, y: labelCenter(lanes[index], axisY: axisY) + 15))
-                            path.addLine(to: CGPoint(x: x, y: axisY))
+                            path.move(to: CGPoint(x: x, y: axisY))
+                            if abs(placement.labelX - x) >= 1 {
+                                // Right-angle elbow: up, across to the label, then up into it.
+                                path.addLine(to: CGPoint(x: x, y: bendY))
+                                path.addLine(to: CGPoint(x: placement.labelX, y: bendY))
+                            }
+                            path.addLine(to: CGPoint(x: placement.labelX, y: labelBottom))
                         }
-                        .stroke(marker.color.opacity(marker.isPrevious ? 0.35 : 0.8), lineWidth: lanes[index] == 0 ? 1 : 1.5)
+                        .stroke(marker.color.opacity(marker.isPrevious ? 0.35 : 0.85),
+                                style: StrokeStyle(lineWidth: 1.25, lineCap: .square, lineJoin: .miter))
                     }
                     ForEach(Array(markers.enumerated()), id: \.element.id) { index, marker in
-                        let x = position(marker.date)
+                        let placement = placements[index]
                         VStack(spacing: 1) {
                             Text(marker.title).font(.caption.weight(.semibold)).lineLimit(1)
                             Text(DashboardWeeklyReset.label(marker.date)).font(.caption2).monospacedDigit()
@@ -286,11 +302,10 @@ private struct WeeklyResetTimeline: View {
                         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 4))
                         .frame(width: labelWidth)
                         .opacity(marker.isPrevious ? 0.55 : 1)
-                        .position(x: min(max(x, labelWidth / 2), max(labelWidth / 2, width - labelWidth / 2)),
-                                  y: labelCenter(lanes[index], axisY: axisY))
+                        .position(x: placement.labelX, y: labelCenter(placement.lane, axisY: axisY, connectorZone: connectorZone))
                         .help(marker.help)
                         resetMarker(marker)
-                            .position(x: x, y: axisY)
+                            .position(x: position(marker.date), y: axisY)
                             .accessibilityElement()
                             .accessibilityLabel("\(marker.title), \(DashboardWeeklyReset.label(marker.date)) KST 리셋\(marker.isPrevious ? ", 이전 관측" : "")")
                     }
@@ -306,8 +321,8 @@ private struct WeeklyResetTimeline: View {
         }
     }
 
-    private func labelCenter(_ lane: Int, axisY: CGFloat) -> CGFloat {
-        axisY - 14 - CGFloat(lane) * laneHeight - laneHeight / 2
+    private func labelCenter(_ lane: Int, axisY: CGFloat, connectorZone: CGFloat) -> CGFloat {
+        axisY - connectorZone - laneHeight / 2 - CGFloat(lane) * laneHeight
     }
 
     private func axis(y: CGFloat) -> some View {

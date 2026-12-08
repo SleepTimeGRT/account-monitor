@@ -63,12 +63,40 @@ final class DashboardWeeklyResetTests: XCTestCase {
         }
     }
 
-    func testTimelineLabelsStackOnlyWhenTheyWouldOverlap() {
-        // Positions in points; labels are 100pt wide.
-        XCTAssertEqual(ResetTimelineLayout.lanes(for: [0, 300, 600], labelWidth: 100), [0, 0, 0])
-        XCTAssertEqual(ResetTimelineLayout.lanes(for: [100, 150, 200, 400], labelWidth: 100), [0, 1, 2, 0])
-        // Unsorted input keeps its own order in the result.
-        XCTAssertEqual(ResetTimelineLayout.lanes(for: [150, 100], labelWidth: 100), [1, 0])
+    func testTimelineLabelsSlideSidewaysInOneLaneWhenTheyFit() {
+        // 100pt labels, 8pt gap, 1000pt axis.
+        let apart = ResetTimelineLayout.place([100, 500, 900], labelWidth: 100, width: 1000)
+        XCTAssertEqual(apart.map(\.lane), [0, 0, 0])
+        XCTAssertEqual(apart.map(\.labelX), [100, 500, 900])
+
+        // Two markers 10pt apart: the pair stays centred on them and spreads to the label spacing.
+        let close = ResetTimelineLayout.place([400, 410], labelWidth: 100, width: 1000)
+        XCTAssertEqual(close.map(\.lane), [0, 0])
+        XCTAssertEqual(close.map(\.labelX), [351, 459])
+        XCTAssertTrue(close.allSatisfy { $0.bendLevel == 0 })
+
+        // Input order is preserved, and labels never leave the axis.
+        let edge = ResetTimelineLayout.place([995, 990], labelWidth: 100, width: 1000)
+        XCTAssertEqual(edge.map(\.labelX), [950, 842])
+    }
+
+    func testCrowdedTimelineUsesAtMostTwoLanesWithoutOverlap() {
+        let positions: [CGFloat] = (0..<12).map { 100 + CGFloat($0) * 30 }
+        let placed = ResetTimelineLayout.place(positions, labelWidth: 100, width: 1000)
+        XCTAssertEqual(Set(placed.map(\.lane)), [0, 1])
+        for lane in [0, 1] {
+            let xs = placed.filter { $0.lane == lane }.map(\.labelX).sorted()
+            XCTAssertTrue(zip(xs, xs.dropFirst()).allSatisfy { $1 - $0 >= 108 - 0.001 }, "\(xs)")
+            XCTAssertTrue(xs.allSatisfy { $0 >= 50 && $0 <= 950 })
+        }
+    }
+
+    func testConnectorRunsGoingTheSameWayBendAtDistinctHeights() {
+        // Three markers crowding together: the right-going runs nest so none crosses a neighbour's vertical.
+        let placed = ResetTimelineLayout.place([100, 105, 110], labelWidth: 100, width: 1000)
+        XCTAssertEqual(placed.map(\.labelX), [50, 158, 266])
+        XCTAssertEqual(placed[1].bendLevel, 0)
+        XCTAssertEqual(placed[2].bendLevel, 1)
     }
 
     func testDayTicksAreKSTMidnightsWithinSevenDays() {

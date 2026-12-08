@@ -176,21 +176,64 @@ struct ResetTimelineMarker: Identifiable {
     }
 }
 
-/// Stacks axis labels so neighbours never overlap: lane 0 sits nearest the axis.
+/// Places axis labels in at most `maxLanes` rows just above the axis. Overlapping labels slide sideways
+/// (clusters stay centred on their markers) instead of stacking upward; orthogonal connectors link them back.
 enum ResetTimelineLayout {
-    static func lanes(for positions: [CGFloat], labelWidth: CGFloat, gap: CGFloat = 8) -> [Int] {
-        var laneRightEdges: [CGFloat] = []
-        var result = Array(repeating: 0, count: positions.count)
-        for index in positions.indices.sorted(by: { positions[$0] < positions[$1] }) {
-            let left = positions[index] - labelWidth / 2
-            if let lane = laneRightEdges.firstIndex(where: { $0 + gap <= left }) {
-                result[index] = lane
-                laneRightEdges[lane] = left + labelWidth
-            } else {
-                result[index] = laneRightEdges.count
-                laneRightEdges.append(left + labelWidth)
+    struct Placement: Equatable {
+        let lane: Int
+        let labelX: CGFloat
+        /// Height rank of the connector's horizontal run (0 = closest to the labels), chosen so runs never cross.
+        let bendLevel: Int
+    }
+
+    static func place(_ positions: [CGFloat], labelWidth: CGFloat, width: CGFloat,
+                      gap: CGFloat = 8, maxLanes: Int = 2) -> [Placement] {
+        guard !positions.isEmpty else { return [] }
+        let order = positions.indices.sorted { positions[$0] < positions[$1] }
+        let minX = labelWidth / 2, maxX = max(labelWidth / 2, width - labelWidth / 2)
+        let spacing = labelWidth + gap
+        let capacity = max(1, Int(((maxX - minX) / spacing).rounded(.down)) + 1)
+        let laneCount = min(maxLanes, max(1, (positions.count + capacity - 1) / capacity))
+
+        var lanes = Array(repeating: 0, count: positions.count)
+        var labelX = positions
+        for lane in 0..<laneCount {
+            let members = order.enumerated().filter { $0.offset % laneCount == lane }.map(\.element)
+            let laneSpacing = members.count > 1 ? min(spacing, (maxX - minX) / CGFloat(members.count - 1)) : spacing
+            let spread = spread(members.map { positions[$0] }, spacing: laneSpacing, minX: minX, maxX: maxX)
+            for (member, x) in zip(members, spread) { lanes[member] = lane; labelX[member] = x }
+        }
+
+        // A run going right must bend lower than the runs to its left (and mirrored for left-going runs),
+        // so a neighbour's vertical never cuts through it.
+        var levels = Array(repeating: 0, count: positions.count)
+        let rightward = order.filter { labelX[$0] - positions[$0] >= 1 }
+        let leftward = order.filter { positions[$0] - labelX[$0] >= 1 }.reversed()
+        for (rank, index) in rightward.enumerated() { levels[index] = rank }
+        for (rank, index) in leftward.enumerated() { levels[index] = rank }
+        return positions.indices.map { Placement(lane: lanes[$0], labelX: labelX[$0], bendLevel: levels[$0]) }
+    }
+
+    /// Spreads sorted centres at least `spacing` apart inside [minX, maxX], keeping each overlapping
+    /// cluster centred on the mean of its markers.
+    static func spread(_ desired: [CGFloat], spacing: CGFloat, minX: CGFloat, maxX: CGFloat) -> [CGFloat] {
+        var clusters: [[CGFloat]] = []
+        func layout(_ cluster: [CGFloat]) -> (first: CGFloat, last: CGFloat) {
+            let span = spacing * CGFloat(cluster.count - 1)
+            var first = cluster.reduce(0, +) / CGFloat(cluster.count) - span / 2
+            first = min(max(first, minX), max(minX, maxX - span))
+            return (first, first + span)
+        }
+        for value in desired {
+            clusters.append([value])
+            while clusters.count > 1, layout(clusters[clusters.count - 2]).last + spacing > layout(clusters[clusters.count - 1]).first + 0.001 {
+                let last = clusters.removeLast()
+                clusters[clusters.count - 1] += last
             }
         }
-        return result
+        return clusters.flatMap { cluster -> [CGFloat] in
+            let start = layout(cluster).first
+            return cluster.indices.map { start + CGFloat($0) * spacing }
+        }
     }
 }
