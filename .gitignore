@@ -1,0 +1,36 @@
+.DS_Store
+.build/
+.build-*/
+dist/
+.superpowers/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+*.log
+.env
+.env.*
+.auth/
+browser-data/
+node_modules/
+
+# Local CLI credentials, private keys and browser authentication state.
+.claude/
+.claude-*/
+.credentials.json
+credentials.json
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+id_rsa
+id_ed25519
+Browser Profiles/
+browser-profiles/
+storage-state*.json
+auth-state*.json
+.playwright/
+gitleaks-report.*
+__pycache__/
+*.py[cod]

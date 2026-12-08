@@ -1,0 +1,27 @@
+# Account Monitor
+
+This repository owns the macOS app only. Read `README.md` before changing its behavior. Record verified behavior separately from proposed behavior.
+
+## Cache access and authentication
+
+- Read the cached account and usage snapshot from the local Orca desktop runtime.
+- Cache reads must explicitly disable provider refresh, including stale-usage refresh. Preserve the original observation timestamp.
+- On opening, read the existing snapshot first, then request a Claude-specific provider refresh through Orca. Check the cache periodically and request refresh for stale or missing observations with a cooldown.
+- Support the explicit **Orca에서 새로 조회** action. Display the snapshot Orca returns after automatic or manual refresh requests complete.
+- Preserve the last observation and its original timestamp when refresh fails. Present the observation age and error.
+- Automatic delegated refresh can trigger provider requests. Describe this behavior accurately and keep provider authorization separate from implementation claims.
+- Missing, invalid or unsupported quota remains unknown. Label stale observations with their original timestamps. Never infer zero or full quota from a failed read.
+- Claude sign-in is completed by the user through the official, unmodified Claude Code CLI. Keep authentication and account management in the CLI and Orca.
+- Do not read, copy, store or modify Claude credentials, OAuth tokens, browser cookies or browser profiles.
+- Do not query Claude web or OAuth endpoints, automate login pages or run model prompts to refresh usage.
+- Preserve simultaneous account use and existing worker processes. Do not switch Orca's global active account or stop or restart external tasks.
+- Keep runtime data and machine-specific settings outside this repository.
+- Tests must use isolated temporary directories and fixture data. Report real runtime checks separately from fixture tests.
+
+## Trunk-based development
+
+- `main` is the sole permanent branch and the source for final release builds.
+- Create short-lived task branches from the latest `main` only while work is in progress.
+- Finish each task by integrating its changes into `main`, running the required checks on the integrated result, and pushing `main` to GitHub.
+- Verify that GitHub's `main` contains the completed work, then delete the task's local and remote branches. Branch cleanup is part of task completion.
+- Preserve work that has not reached `main`. Resolve and integrate any remaining changes before deleting their branches.

@@ -1,0 +1,19 @@
+{
+  "generator": "built-in image_gen",
+  "model_version": "not exposed by tool; user approved this route",
+  "transparent_background": true,
+  "final_prompts": [
+    {
+      "asset": "AppIcon.png",
+      "mode": "built-in image_gen edit",
+      "reference": "initial generated cream/terracotta icon",
+      "prompt": "Use case: precise-object-edit. Asset type: final macOS app icon. Edit target: the supplied cream rounded-square tile and terracotta monitoring emblem. Change ONLY the cutout edge and transparent background: remove all stray white/colored speckles, flecks, debris, yellow edge fringe and jagged halo outside the tile. Make the rounded-square outer silhouette smooth, clean, antialiased, and genuinely transparent everywhere outside. Preserve exactly the same cream tile, terracotta color, three round account nodes, U-shaped open monitoring ring, central needle, overall geometry, restrained dimensional ceramic material and lighting. Keep its centered scale and generous transparent padding. No redesign, no extra objects, no text. This must be a professional clean production app-icon cutout."
+    },
+    {
+      "asset": "StatusBarIcon.png",
+      "mode": "built-in image_gen edit",
+      "reference": "initial generated cream/terracotta icon",
+      "prompt": "Use case: logo-brand. Asset type: final macOS MENU BAR TEMPLATE GLYPH, black on real transparent background. Use the supplied icon ONLY as a reference for the silhouette of the TERRACOTTA EMBLEM, not the tile. Extract/redraw that emblem as a pure solid-black simple flat symbol: the same three circular account nodes in a shallow arch across the top, same broad U-shaped open monitoring ring below, and same short central pivot and needle angled toward upper-right. REMOVE the entire cream rounded square, all bevels, all relief, all shadows, all highlights, all textures, all background. Every opaque pixel in the glyph is pure black, clean antialiased alpha only. Place this one cohesive emblem centered on a square transparent canvas, filling around 85% of width/height, with even padding. Bold shapes, clear gaps between dots, ring and needle, legible when downsampled to 18x18 pixels for macOS. NO text, NO mockup, NO grid or variants, NO enclosing tile, NO gradients, NO white elements or white border. Preserve reference identity and proportions, with simplified flat solid geometry."
+    }
+  ]
+}

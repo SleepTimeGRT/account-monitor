@@ -1,0 +1,262 @@
+import XCTest
+import Darwin
+@testable import MonitorCore
+
+final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
+    func testCachedReadNeverRequestsProviderRefreshAndPreservesQuotaAge() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        try f.serve { request in
+            XCTAssertEqual(request["authToken"] as? String, RPCFixture.token)
+            XCTAssertEqual(request["method"] as? String, "accounts.list")
+            let params = request["params"] as? [String: Any]
+            XCTAssertEqual(Set(params?.keys.map { $0 } ?? []), ["refreshUsage", "refreshStaleUsage"])
+            XCTAssertEqual(params?["refreshUsage"] as? Bool, false)
+            XCTAssertEqual(params?["refreshStaleUsage"] as? Bool, false)
+            return f.response(request, result: Self.cachedResult)
+        }
+        let snapshot = try await f.client.readCachedSnapshot()
+        XCTAssertEqual(snapshot.accounts.map(\.id), ["account-1"])
+        XCTAssertEqual(snapshot.usageByAccountID["account-1"]?.observedAt, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertEqual(snapshot.usageByAccountID["account-1"]?.windows.first?.usedPercent, 25)
+        XCTAssertEqual(f.statusRequestCount, 1)
+    }
+
+    func testExplicitRefreshRequestsOnlyClaudeProvider() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        try f.writeBuild(version: "1.4.295", commit: "c3c201f63604fa1ed98f3463bb3171efc0b93708", daemon: 72)
+        f.statusVersion = "1.4.295"
+        try f.serve { request in
+            XCTAssertEqual(request["method"] as? String, "accounts.list")
+            let params = request["params"] as? [String: Any]
+            XCTAssertEqual(Set(params?.keys.map { $0 } ?? []), ["refreshUsage", "refreshStaleUsage", "refreshProvider"])
+            XCTAssertEqual(params?["refreshUsage"] as? Bool, false)
+            XCTAssertEqual(params?["refreshStaleUsage"] as? Bool, false)
+            XCTAssertEqual(params?["refreshProvider"] as? String, "claude")
+            return f.response(request, result: Self.cachedResult)
+        }
+        let snapshot = try await f.client.refreshClaudeSnapshot()
+        XCTAssertEqual(snapshot.accounts.count, 1)
+        XCTAssertEqual(f.statusRequestCount, 1)
+    }
+
+    func testOlderBuildRejectsExplicitRefreshBeforeSendingAccountRequest() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        try f.serve { request in
+            XCTFail("An older build cannot guarantee a provider-scoped refresh")
+            return f.response(request, result: Self.cachedResult)
+        }
+        do { _ = try await f.client.refreshClaudeSnapshot(); XCTFail("accepted unsupported refresh") }
+        catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+        XCTAssertEqual(f.statusRequestCount, 0)
+    }
+
+    func testReadUsesTheSameDiscoverySnapshotAfterStatus() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        f.afterStatus = {
+            try! f.writeJSON(["runtimeId": f.runtime, "pid": getpid(), "authToken": "replacement-fixture-token", "startedAt": Date().timeIntervalSince1970 * 1000, "transports": [["kind": "unix", "endpoint": f.endpoint.path]]], to: f.metadata)
+        }
+        try f.serve { request in
+            XCTAssertEqual(request["method"] as? String, "accounts.list")
+            XCTAssertEqual(request["authToken"] as? String, RPCFixture.token)
+            return f.response(request, result: Self.cachedResult)
+        }
+        _ = try await f.client.readCachedSnapshot()
+    }
+
+    private static var cachedResult: [String: Any] {
+        ["claude": ["accounts": [["id": "account-1", "email": "one@example.invalid", "managedAuthRuntime": "host"]], "activeAccountId": "account-1"],
+         "rateLimits": ["claudeTarget": ["runtime": "host"], "claude": ["session": ["usedPercent": 25], "updatedAt": 1_700_000_000, "status": "ok"]]]
+    }
+
+    func testPublicInitializerRejectsBuildPairedWithDifferentRuntimeExecutable() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        try f.serve { f.response($0, result: ["claude": ["accounts": []]]) }
+        let client = OrcaLocalRPCClient(orcaExecutable: f.executable, userDataDirectory: f.root)
+        do { _ = try await client.readCachedSnapshot(); XCTFail("accepted unrelated process executable") }
+        catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+    }
+
+
+    func testRejectsWrongIDRuntimeMalformedOversizeAndTimeoutWithoutSecrets() async throws {
+        for mode in ["id", "runtime", "malformed", "oversize", "timeout", "error"] {
+            let f = try RPCFixture(); defer { f.clean() }
+            try f.serve { request in
+                switch mode {
+                case "id": return f.response(["id": "wrong"], result: [:])
+                case "runtime": return f.response(request, result: [:], runtime: "different")
+                case "malformed": return Data("not-json-\(RPCFixture.token)\n".utf8)
+                case "oversize": return Data(repeating: 65, count: 1_048_577)
+                case "timeout": Thread.sleep(forTimeInterval: 2); return Data()
+                default: return try! JSONSerialization.data(withJSONObject: ["id": request["id"]!, "ok": false, "error": ["code": RPCFixture.token, "message": RPCFixture.token]]) + Data([10])
+                }
+            }
+            let started = ContinuousClock.now
+            do { _ = try await f.client.readCachedSnapshot(); XCTFail("accepted \(mode)") }
+            catch let error as OrcaRPCError {
+                XCTAssertEqual(error, mode == "error" ? .remote : .transport)
+                if mode == "timeout" { XCTAssertLessThan(started.duration(to: .now), .milliseconds(800)) }
+                XCTAssertFalse(String(describing: error).contains(RPCFixture.token))
+                XCTAssertFalse(error.localizedDescription.contains(RPCFixture.token))
+            }
+        }
+    }
+
+
+    func testRejectsUnsupportedBuildStalePIDUnsafePermissionsLinksAndEndpoint() async throws {
+        for mode in ["build", "pid", "metadataMode", "directoryMode", "metadataLink", "rootLink", "socketMode", "endpoint"] {
+            let f = try RPCFixture(); defer { f.clean() }
+            try f.serve { f.response($0, result: [:]) }
+            switch mode {
+            case "build": try f.writeBuild(commit: "unsupported")
+            case "pid": try f.writeMetadata(pid: 2_000_000_000)
+            case "metadataMode": chmod(f.metadata.path, 0o644)
+            case "directoryMode": chmod(f.root.path, 0o777)
+            case "metadataLink": try FileManager.default.moveItem(at: f.metadata, to: f.root.appendingPathComponent("elsewhere")); try FileManager.default.createSymbolicLink(atPath: f.metadata.path, withDestinationPath: f.root.appendingPathComponent("elsewhere").path)
+            case "rootLink": let link = f.root.appendingPathComponent("linked"); try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: f.root.path); f.dataRootOverride = link
+            case "socketMode": chmod(f.endpoint.path, 0o666)
+            case "endpoint": try f.writeMetadata(endpoint: f.root.appendingPathComponent("other.sock").path)
+            default: XCTFail("unhandled fixture")
+            }
+            do { _ = try await f.client.readCachedSnapshot(); XCTFail("accepted \(mode)") } catch { XCTAssertTrue(error is OrcaRPCError) }
+        }
+    }
+
+
+    func testOnlyStandardRootOwnedAdminApplicationsAncestorAllowsGroupWrite() {
+        let directory = mode_t(S_IFDIR)
+        XCTAssertTrue(OrcaLocalRPCClient.isTrustedDirectoryAncestor(path: "/Applications", owner: 0, group: 80, mode: directory | 0o775))
+        for candidate in [
+            ("/Applications", uid_t(0), gid_t(81), mode_t(0o775)),
+            ("/Applications", uid_t(501), gid_t(80), mode_t(0o775)),
+            ("/Applications", uid_t(0), gid_t(80), mode_t(0o777)),
+            ("/Applications", uid_t(0), gid_t(80), mode_t(0o1775)),
+            ("/Applications/Other", uid_t(0), gid_t(80), mode_t(0o775)),
+            ("/OtherApplications", uid_t(0), gid_t(80), mode_t(0o775)),
+            ("/Users/Shared", uid_t(0), gid_t(80), mode_t(0o775))
+        ] {
+            XCTAssertFalse(OrcaLocalRPCClient.isTrustedDirectoryAncestor(path: candidate.0, owner: candidate.1, group: candidate.2, mode: directory | candidate.3))
+        }
+        XCTAssertFalse(OrcaLocalRPCClient.isTrustedDirectoryAncestor(path: "/Applications", owner: 0, group: 80, mode: mode_t(S_IFLNK) | 0o775))
+    }
+
+
+    func testProtectedStateAndSocketOwnershipPolicyRejectsForeignUser() {
+        XCTAssertTrue(OrcaLocalRPCClient.isTrustedOwner(geteuid(), allowRoot: false))
+        XCTAssertFalse(OrcaLocalRPCClient.isTrustedOwner(geteuid() + 1, allowRoot: false))
+        XCTAssertTrue(OrcaLocalRPCClient.isTrustedOwner(0, allowRoot: true))
+        if geteuid() != 0 { XCTAssertFalse(OrcaLocalRPCClient.isTrustedOwner(0, allowRoot: false)) }
+    }
+
+
+    func testRejectsLiveButMismatchedSocketPeerPID() async throws {
+        let f = try RPCFixture(endpointPID: getppid()); defer { f.clean() }
+        f.runtimeExecutableOverride = URL(fileURLWithPath: try OrcaLocalSocket.processExecutable(pid: getppid()))
+        try f.serve { f.response($0, result: ["claude": ["accounts": []]]) }
+        do { _ = try await f.client.readCachedSnapshot(); XCTFail("accepted a different process") }
+        catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+    }
+
+
+    func testRejectsReplacedBundleNewerThanRunningProcessBeforeRead() async throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(1)], ofItemAtPath: f.buildManifest.path)
+        try f.serve { request in
+            XCTFail("a replaced bundle must be rejected before any account request")
+            return f.response(request, result: [:])
+        }
+        do { _ = try await f.client.readCachedSnapshot(); XCTFail("accepted replaced running build") }
+        catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+    }
+
+
+    func testRejectsAuthenticatedRuntimeVersionOrProtocolDriftBeforeRead() async throws {
+        for mode in ["version", "protocol"] {
+            let f = try RPCFixture(); defer { f.clean() }
+            f.statusVersion = mode == "version" ? "1.4.228" : "1.4.229"
+            f.statusProtocol = mode == "protocol" ? 2 : 3
+            try f.serve { request in
+                XCTFail("unsupported runtime must not receive an account read")
+                return f.response(request, result: [:])
+            }
+            do { _ = try await f.client.readCachedSnapshot(); XCTFail("accepted incompatible runtime") }
+            catch { XCTAssertEqual(error as? OrcaRPCError, .validation) }
+        }
+    }
+
+}
+
+private final class RPCFixture: @unchecked Sendable {
+    static let token = "fixture-owner-token-never-displayed"
+    let root: URL
+    let executable: URL
+    let metadata: URL
+    let endpoint: URL
+    let runtime = "abcd-fixture-runtime"
+    var dataRootOverride: URL?
+    var runtimeExecutableOverride: URL?
+    var statusVersion = "1.4.229"
+    var statusProtocol = 3
+    var statusRequestCount = 0
+    var afterStatus: (@Sendable () -> Void)?
+    var buildManifest: URL { root.appendingPathComponent("Orca.app/Contents/Resources/orca-local-build.json") }
+    var listener: Int32 = -1
+    var client: OrcaLocalRPCClient { OrcaLocalRPCClient(orcaExecutable: executable, userDataDirectory: dataRootOverride ?? root, socketDirectory: root, timeout: 0.12, fixtureRuntimeExecutable: runtimeExecutableOverride ?? URL(fileURLWithPath: try! OrcaLocalSocket.processExecutable(pid: getpid()))) }
+    init(endpointPID: pid_t = getpid()) throws {
+        root = URL(fileURLWithPath: "/private/tmp/orca-rpc-\(UUID().uuidString.prefix(8))")
+        executable = root.appendingPathComponent("Orca.app/Contents/Resources/app.asar.unpacked/bin/orca")
+        metadata = root.appendingPathComponent("orca-runtime.json")
+        endpoint = root.appendingPathComponent("o-\(endpointPID)-abcd.sock")
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Data().write(to: executable); chmod(executable.path, 0o700)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: executable.path)
+        let desktopExecutable = root.appendingPathComponent("Orca.app/Contents/MacOS/Orca")
+        try FileManager.default.createDirectory(at: desktopExecutable.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try Data().write(to: desktopExecutable); chmod(desktopExecutable.path, 0o700)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: desktopExecutable.path)
+        try writeBuild(); try writeMetadata(pid: endpointPID)
+    }
+    func writeBuild(version: String = "1.4.229", commit: String = "37c314bcc96063c42c468e564df2c34bac8ef8a1", daemon: Int = 48) throws {
+        try writeJSON(["formatVersion": 1, "appId": "com.stablyai.orca", "version": version, "commit": commit, "platform": "darwin", "daemonProtocolVersion": daemon], to: buildManifest)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: buildManifest.path)
+    }
+    func writeMetadata(pid: Int32 = getpid(), endpoint: String? = nil) throws {
+        try writeJSON(["runtimeId": runtime, "pid": pid, "authToken": Self.token, "startedAt": Date().timeIntervalSince1970 * 1000, "transports": [["kind": "unix", "endpoint": endpoint ?? self.endpoint.path]]], to: metadata)
+    }
+    func writeJSON(_ object: Any, to url: URL) throws { try JSONSerialization.data(withJSONObject: object).write(to: url); chmod(url.path, 0o600) }
+    func response(_ request: [String: Any], result: [String: Any], runtime: String? = nil) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["id": request["id"]!, "ok": true, "result": result, "_meta": ["runtimeId": runtime ?? self.runtime]]) + Data([10])
+    }
+    func serve(count: Int = 1, reply: @escaping @Sendable ([String: Any]) -> Data) throws {
+        listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un(); address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: endpoint.path.utf8); $0[endpoint.path.utf8.count] = 0 }
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        guard bound == 0, listen(listener, 8) == 0 else { throw NSError(domain: "fixture socket", code: Int(errno)) }
+        chmod(endpoint.path, 0o600)
+        let descriptor = listener
+        DispatchQueue.global().async {
+            var handled = 0
+            while handled < count {
+                let fd = accept(descriptor, nil, nil); guard fd >= 0 else { return }; defer { close(fd) }
+                var noSignal: Int32 = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+                var data = Data(); var byte: UInt8 = 0
+                while read(fd, &byte, 1) == 1 && byte != 10 { data.append(byte) }
+                guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+                let result: Data
+                if request["method"] as? String == "status.get" {
+                    self.statusRequestCount += 1
+                    self.afterStatus?()
+                    result = self.response(request, result: ["runtimeId": self.runtime, "appVersion": self.statusVersion, "runtimeProtocolVersion": self.statusProtocol, "hostPlatform": "darwin"])
+                } else {
+                    handled += 1
+                    result = reply(request)
+                }
+                result.withUnsafeBytes { buffer in
+                    var sent = 0
+                    while sent < buffer.count { let n = write(fd, buffer.baseAddress!.advanced(by: sent), buffer.count - sent); if n <= 0 { break }; sent += n }
+                }
+            }
+        }
+    }
+    func clean() { if listener >= 0 { close(listener) }; try? FileManager.default.removeItem(at: root) }
+}

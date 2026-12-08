@@ -1,0 +1,11 @@
+title = "Claude Account Monitor secret detection"
+
+[extend]
+useDefault = true
+
+# Include Claude CLI OAuth credentials as well as the built-in provider rules.
+[[rules]]
+id = "claude-oauth-token"
+description = "Claude OAuth access or refresh token"
+regex = '''sk-ant-(?:oat01|ort01)-[A-Za-z0-9_-]{20,}'''
+keywords = ["sk-ant-oat01-", "sk-ant-ort01-"]
