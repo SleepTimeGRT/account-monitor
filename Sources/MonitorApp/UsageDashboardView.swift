@@ -14,22 +14,26 @@ struct DashboardView: View {
         // An account refresh can finish between timeline ticks.
         let now = max(referenceDate, Date.now)
         let selected = model.selectedAccount
-        let resets = model.rows.enumerated().flatMap { index, row -> [WeeklyResetMarker] in
-            guard !row.needsSignIn, let usage = row.usage else { return [] }
+        let resets = model.rows.enumerated().compactMap { index, row -> WeeklyResetRow? in
+            guard !row.needsSignIn, let usage = row.usage else { return nil }
+            let events = DashboardWeeklyReset.events(in: usage, now: now).sorted { $0.date < $1.date }
+            guard let earliest = events.first else { return nil }
             let previousObservation = model.notice != nil || usage.isStale(at: now)
-            return DashboardWeeklyReset.events(in: usage, now: now).map { event in
-                WeeklyResetMarker(accountID: row.id, name: row.compactName, event: event,
-                                  color: QuotaMeterTrack.accountColor(index),
-                                  observedAt: previousObservation ? usage.observedAt : nil)
+            return WeeklyResetRow(id: row.id, name: row.compactName, events: events, earliest: earliest.date,
+                                  color: QuotaMeterTrack.accountColor(index), observedAt: previousObservation ? usage.observedAt : nil)
+        }.sorted { $0.earliest < $1.earliest }
+        let nextOverall = resets.compactMap { row in
+            row.events.first { $0.kind == .overall }.map { event in
+                (name: row.name, date: event.date, observedAt: row.observedAt)
             }
-        }.sorted { $0.date < $1.date }
+        }.min { $0.date < $1.date }
 
         VStack(spacing: 0) {
             header
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    overview(selected: selected, next: resets.first { $0.event.kind == .overall }, now: now)
+                    overview(selected: selected, next: nextOverall, now: now)
                     if let notice = model.notice {
                         HStack(alignment: .top) {
                             Label(notice, systemImage: "info.circle").font(.callout)
@@ -39,7 +43,7 @@ struct DashboardView: View {
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                     }
                     comparison(selectedID: selected?.id, now: now)
-                    WeeklyResetTimeline(markers: resets, now: now)
+                    WeeklyResetTimeline(rows: resets, now: now)
                 }
                 .padding(24)
             }
@@ -81,7 +85,7 @@ struct DashboardView: View {
         .padding(.vertical, 16)
     }
 
-    private func overview(selected: AccountRow?, next: WeeklyResetMarker?, now: Date) -> some View {
+    private func overview(selected: AccountRow?, next: (name: String, date: Date, observedAt: Date?)?, now: Date) -> some View {
         HStack(alignment: .top, spacing: columnSpacing) {
             if let selected {
                 metric("Orca 선택 계정", value: selected.compactName, detail: "Orca 선택")
@@ -222,32 +226,33 @@ struct DashboardView: View {
     }
 }
 
-private struct WeeklyResetMarker: Identifiable {
-    let accountID: String
+private struct WeeklyResetRow: Identifiable {
+    let id: String
     let name: String
-    let event: DashboardWeeklyReset.Event
+    let events: [DashboardWeeklyReset.Event]
+    let earliest: Date
     let color: Color
     let observedAt: Date?
 
-    var id: String { "\(accountID):\(event.kind.rawValue)" }
-    var date: Date { event.date }
+    var markerColor: Color { color.opacity(observedAt == nil ? 1 : 0.5) }
 }
 
 private struct WeeklyResetTimeline: View {
-    let markers: [WeeklyResetMarker]
+    let rows: [WeeklyResetRow]
     let now: Date
+    private let labelWidth: CGFloat = 220
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("주간 한도 리셋 · 앞으로 7일")
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            if markers.isEmpty {
+            if rows.isEmpty {
                 Text("표시할 주간 리셋 일정이 없어요.")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 VStack(spacing: 6) {
                     HStack(spacing: 18) {
-                        Text("리셋 시각 (KST)").frame(width: 180, alignment: .leading)
+                        Text("리셋 시각 (KST)").frame(width: labelWidth, alignment: .leading)
                         GeometryReader { proxy in
                             ForEach(0...7, id: \.self) { day in
                                 Text(day == 0 ? "지금" : DashboardWeeklyReset.label(now + Double(day) * 86_400, includeTime: false))
@@ -256,26 +261,27 @@ private struct WeeklyResetTimeline: View {
                         }.frame(height: 18).accessibilityHidden(true)
                     }
                     .font(.caption).foregroundStyle(.secondary)
-                    ForEach(markers) { marker in
+                    ForEach(rows) { row in
                         HStack(spacing: 18) {
                             HStack(spacing: 8) {
-                                Circle().fill(marker.color.opacity(marker.observedAt == nil ? 1 : 0.5)).frame(width: 8, height: 8)
+                                Circle().fill(row.markerColor).frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 4) {
-                                        Text(marker.name).fontWeight(.medium).lineLimit(1)
-                                        if marker.event.kind == .fable {
-                                            Text("Fable").foregroundStyle(.secondary).fixedSize()
-                                        }
-                                    }
-                                    if let observedAt = marker.observedAt {
+                                    Text(row.name).fontWeight(.medium).lineLimit(1)
+                                    if let observedAt = row.observedAt {
                                         Text("이전 관측").foregroundStyle(.secondary)
                                             .help("마지막 관측 · \(DashboardWeeklyReset.label(observedAt)) KST")
                                     }
                                 }
                                 Spacer(minLength: 4)
-                                Text(DashboardWeeklyReset.label(marker.date)).monospacedDigit().foregroundStyle(.secondary)
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    ForEach(row.events, id: \.kind) { event in
+                                        let date = DashboardWeeklyReset.label(event.date)
+                                        Text(event.kind == .fable ? "Fable \(date)" : row.events.count > 1 ? "전체 \(date)" : date)
+                                    }
+                                }
+                                .monospacedDigit().foregroundStyle(.secondary).fixedSize()
                             }
-                            .frame(width: 180)
+                            .frame(width: labelWidth)
                             GeometryReader { proxy in
                                 let start = axisPosition(0, width: proxy.size.width)
                                 let end = axisPosition(1, width: proxy.size.width)
@@ -289,18 +295,34 @@ private struct WeeklyResetTimeline: View {
                                     }
                                 }
                                 .stroke(.quaternary, lineWidth: 1)
-                                Circle().fill(marker.color.opacity(marker.observedAt == nil ? 1 : 0.5)).frame(width: 9, height: 9)
-                                    .position(x: axisPosition(marker.date.timeIntervalSince(now) / DashboardWeeklyReset.horizon, width: proxy.size.width), y: 9)
+                                let separation = row.events.last.map { $0.date.timeIntervalSince(row.earliest) } ?? 0
+                                let markersOverlap = row.events.count > 1 && separation / DashboardWeeklyReset.horizon * (end - start) < 12
+                                ForEach(row.events, id: \.kind) { event in
+                                    let offset: CGFloat = event.kind == .fable ? 5 : -5
+                                    resetMarker(event.kind, color: row.markerColor)
+                                        .position(x: axisPosition(event.date.timeIntervalSince(now) / DashboardWeeklyReset.horizon, width: proxy.size.width),
+                                                  y: markersOverlap ? 9 + offset : 9)
+                                }
                             }
                             .frame(height: 18).accessibilityHidden(true)
                         }
                         .font(.caption)
                         .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("weekly-reset-row")
                     }
                 }
                 .padding(12)
                 .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
             }
+        }
+    }
+
+    @ViewBuilder
+    private func resetMarker(_ kind: DashboardWeeklyReset.Kind, color: Color) -> some View {
+        if kind == .fable {
+            Rectangle().fill(color).frame(width: 6, height: 6).rotationEffect(.degrees(45))
+        } else {
+            Circle().fill(color).frame(width: 9, height: 9)
         }
     }
 
