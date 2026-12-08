@@ -362,7 +362,8 @@ final class MonitorModel: ObservableObject {
         let nameCounts = Dictionary(grouping: labels, by: { "\($0.row.provider.rawValue)|\($0.name.lowercased())" }).mapValues(\.count)
         rows = labels.map { label in
             var row = label.row
-            if let domain = label.domain, domainCounts["\(row.provider.rawValue)|\(domain)", default: 0] > 1,
+            if let domain = label.domain,
+               domain == "gmail.com" || domainCounts["\(row.provider.rawValue)|\(domain)", default: 0] > 1,
                nameCounts["\(row.provider.rawValue)|\(label.name.lowercased())"] == 1 {
                 row.shortName = label.name
             }

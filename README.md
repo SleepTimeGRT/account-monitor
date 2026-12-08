@@ -53,7 +53,7 @@ Orca manages each Claude CLI account's config directory. The Chrome shortcut use
 
 ## Account details
 
-Collapsed rows use shorter names when accounts share an email domain and the short names still distinguish them. Expand a row for the complete account name and its actions.
+Collapsed rows omit `@gmail.com` and shared email domains when the shorter names still distinguish visible accounts within the same provider. Expand a row for the complete account name and its actions.
 
 **CLI 열기** opens the official Claude CLI in an in-app terminal. Orca-managed accounts use their existing Orca configuration. For System Default, the app checks that the official CLI’s default configuration is signed in to the email Orca reports before opening it. Install the official Claude Code CLI first. The terminal starts in a dedicated local working directory. Use the CLI’s own interface to sign in if needed.
 

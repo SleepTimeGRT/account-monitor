@@ -18,6 +18,16 @@ final class AccountListPresentationTests: XCTestCase {
         XCTAssertEqual(model.rows.first?.name, "alpha@shared.example.test")
     }
 
+    func testSingleGmailDomainIsOmittedOnlyWhenShortNameIsDistinct() async throws {
+        let gmail = account("a", "alpha@GMAIL.COM")
+        let model = try await makeModel(accounts: [gmail, account("b", "beta@example.test")])
+        XCTAssertEqual(model.rows.map(\.compactName), ["alpha", "beta@example.test"])
+        XCTAssertEqual(model.rows.first?.name, "alpha@GMAIL.COM")
+
+        let collision = try await makeModel(accounts: [gmail, account("b", "ALPHA@example.test")])
+        XCTAssertEqual(collision.rows.map(\.compactName), ["alpha@GMAIL.COM", "ALPHA@example.test"])
+    }
+
     func testHiddenAccountIsExcludedFromRowsAndSelectionUntilRestored() async throws {
         let suite = "account-monitor-fixture-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
