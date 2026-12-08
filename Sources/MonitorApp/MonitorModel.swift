@@ -5,6 +5,7 @@ import MonitorCore
 struct AccountRow: Identifiable {
     let id: String
     let name: String
+    let chromeEmail: String?
     let needsSignIn: Bool
     let usage: UsageSnapshot?
     let isSelected: Bool
@@ -136,13 +137,17 @@ final class MonitorModel: ObservableObject {
 
     private func apply(_ snapshot: OrcaSnapshot) {
         rows = snapshot.accounts.filter { $0.runtime == "host" }.enumerated().map { index, account in
-            AccountRow(id: "managed:\(account.id)",
-                       name: account.email.isEmpty ? "계정 \(index + 1)" : account.email,
-                       needsSignIn: account.needsSignIn, usage: snapshot.usageByAccountID[account.id],
-                       isSelected: snapshot.selectedAccountID == account.id)
+            let email = account.email.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AccountRow(id: "managed:\(account.id)",
+                              name: email.isEmpty ? "계정 \(index + 1)" : email,
+                              chromeEmail: email.isEmpty ? nil : email,
+                              needsSignIn: account.needsSignIn, usage: snapshot.usageByAccountID[account.id],
+                              isSelected: snapshot.selectedAccountID == account.id)
         }
         if let systemUsage = snapshot.systemUsage {
-            rows.insert(AccountRow(id: "system", name: systemUsage.email ?? "시스템 기본 계정",
+            let email = systemUsage.email?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            rows.insert(AccountRow(id: "system", name: email.isEmpty ? "시스템 기본 계정" : email,
+                                   chromeEmail: email.isEmpty ? nil : email,
                                    needsSignIn: false, usage: systemUsage, isSelected: true), at: 0)
         }
         lastCheckedAt = now()

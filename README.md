@@ -1,12 +1,13 @@
 # account-monitor
 
-A native macOS menu bar app that displays Claude account usage through a locally running Orca desktop app.
+A native macOS menu bar app that displays Claude account usage through a locally running Orca desktop app and opens a separate Chrome session for each account.
 
 ## Requirements
 
 - macOS 14 or later.
 - A compatible [Orca desktop](https://github.com/stablyai/orca) installation running on the same Mac.
 - Accounts configured in Orca. Complete Claude authentication through the official, unmodified Claude Code CLI.
+- Google Chrome to use the account browser shortcut.
 - Swift 6 and Xcode command-line tools to build from source.
 
 ## Build and run
@@ -32,9 +33,17 @@ Missing, unsupported or unparseable quota remains unknown. A failed refresh pres
 
 Automatic and manual refresh are verified against Orca desktop 1.4.295. Orca 1.4.229 and 1.4.232 support cache reads only. Other builds may be rejected until their local interface has been verified. Cached usage also depends on what Orca has collected for each account.
 
+## Open an account in Chrome
+
+Choose **Chrome에서 열기** on an Orca account row in the dashboard or in the account’s expanded menu bar details. The app opens the Claude website in external Google Chrome with a persistent data directory assigned to that account identity. Opening the same account again reuses that directory, while other account identities use separate directories.
+
+Complete web sign-in in the Chrome window. Chrome retains its own cookies and website sessions so you can keep several accounts open together. A new account directory may need its first sign-in. This release uses its own directories, so sign-in may also be needed when moving from an earlier build's browser profiles.
+
+Orca manages each Claude CLI account's config directory. The Chrome shortcut uses a separate website session, and changing the web login does not sign the CLI in or out. Check the signed-in identity in Chrome before using the website.
+
 ## Local data
 
-Preferences and local display state are stored in the user's macOS application data directories. Authentication and account management are handled by the official CLI and Orca. Automatic and manual provider refresh requests are performed by Orca. This app reads the resulting local snapshots. Keep credentials, browser profiles and machine-specific settings outside this checkout.
+Preferences, local display state and dedicated Chrome data directories stay in the user's macOS application data directories. The app passes the selected directory to Chrome, which owns its contents and handles web authentication. CLI authentication and account management are handled by the official CLI and Orca. Automatic and manual provider refresh requests are performed by Orca. Keep credentials, browser profiles and machine-specific settings outside this checkout.
 
 The app automatically asks Orca to query Claude usage, so opening it can trigger provider requests through Orca. These implementation boundaries do not establish provider permission. Anthropic's permission for this integration has not been confirmed.
 

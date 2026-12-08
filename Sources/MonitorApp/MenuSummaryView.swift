@@ -117,6 +117,9 @@ struct MenuSummaryView: View {
     private func accountDetails(_ row: AccountRow, quotas: [(QuotaWindow?, String)], now: Date) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(row.status)
+            if let email = row.chromeEmail {
+                ChromeProfileButton(accountID: row.id, email: email).id(email)
+            }
             if let usage = row.usage {
                 ForEach(quotas.indices, id: \.self) { index in
                     let (window, title) = quotas[index]

@@ -12,7 +12,7 @@ final class CacheOnlyMonitorTests: XCTestCase {
         let snapshot = OrcaSnapshot(
             accounts: [
                 .init(id: "a", email: "one@example.test", needsSignIn: false, runtime: "host"),
-                .init(id: "b", email: "two@example.test", needsSignIn: true, runtime: "host"),
+                .init(id: "b", email: "", needsSignIn: true, runtime: "host"),
                 .init(id: "c", email: "remote@example.test", needsSignIn: false, runtime: "remote")
             ],
             usageByAccountID: ["a": usage, "c": usage], systemUsage: nil, selectedAccountID: "a",
@@ -29,6 +29,8 @@ final class CacheOnlyMonitorTests: XCTestCase {
         XCTAssertEqual(model.selectedAccount?.usage?.observedAt, observedAt)
         XCTAssertEqual(model.selectedAccount?.usage?.windows.first?.remainingPercent, 75)
         XCTAssertTrue(model.selectedAccount?.quotaNeedsRefresh(at: observedAt + 601) == true)
+        XCTAssertEqual(model.selectedAccount?.chromeEmail, "one@example.test")
+        XCTAssertNil(model.rows.last?.chromeEmail)
         XCTAssertNil(model.rows.last?.usage)
         let requestCount = await requests.count
         XCTAssertEqual(requestCount, 0)

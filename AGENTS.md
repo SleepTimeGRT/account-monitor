@@ -12,7 +12,9 @@ This repository owns the macOS app only. Read `README.md` before changing its be
 - Automatic delegated refresh can trigger provider requests. Describe this behavior accurately and keep provider authorization separate from implementation claims.
 - Missing, invalid or unsupported quota remains unknown. Label stale observations with their original timestamps. Never infer zero or full quota from a failed read.
 - Claude sign-in is completed by the user through the official, unmodified Claude Code CLI. Keep authentication and account management in the CLI and Orca.
-- Do not read, copy, store or modify Claude credentials, OAuth tokens, browser cookies or browser profiles.
+- Do not read, copy, store or modify Claude credentials, OAuth tokens or browser cookies.
+- The explicit **Chrome에서 열기** action may create a private local data directory for the selected Orca account identity and launch external Google Chrome with that directory. Keep the identity-to-directory mapping stable across opens and separate across accounts. Chrome owns the profile contents.
+- Let the user complete website sign-in in Chrome. Keep browser profile contents, imported profiles and login automation outside the app's access.
 - Do not query Claude web or OAuth endpoints, automate login pages or run model prompts to refresh usage.
 - Preserve simultaneous account use and existing worker processes. Do not switch Orca's global active account or stop or restart external tasks.
 - Keep runtime data and machine-specific settings outside this repository.

@@ -132,8 +132,13 @@ struct DashboardView: View {
                     let cached = model.notice != nil || row.quotaNeedsRefresh(at: now)
                     let fable = DashboardQuota.fable(in: row.usage)
                     HStack(spacing: columnSpacing) {
-                        accountButton(row, color: color, isSelected: isSelected, cached: cached)
-                            .frame(width: accountWidth, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 3) {
+                            accountButton(row, color: color, isSelected: isSelected, cached: cached)
+                            if let email = row.chromeEmail {
+                                ChromeProfileButton(accountID: row.id, email: email).id(email)
+                            }
+                        }
+                        .frame(width: accountWidth, alignment: .leading)
                         quotaCell(PrimaryQuota.fiveHour.window(in: row.usage), title: "5시간", row: row, color: color, now: now, cached: cached)
                         quotaCell(PrimaryQuota.weekly.window(in: row.usage), title: "주간 전체", row: row, color: color, now: now, cached: cached)
                         quotaCell(fable, title: "주간 Fable", row: row, color: color, now: now, cached: cached)
