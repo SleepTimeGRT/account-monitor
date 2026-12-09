@@ -289,7 +289,7 @@ private struct WeeklyResetTimeline: View {
                             path.addLine(to: CGPoint(x: placement.labelX, y: labelBottom))
                         }
                         .stroke(marker.color.opacity(marker.isPrevious ? 0.35 : 0.85),
-                                style: StrokeStyle(lineWidth: 1.25, lineCap: .square, lineJoin: .miter))
+                                style: StrokeStyle(lineWidth: 2, lineCap: .butt, lineJoin: .miter))
                     }
                     ForEach(Array(markers.enumerated()), id: \.element.id) { index, marker in
                         let placement = placements[index]
@@ -351,11 +351,9 @@ private struct WeeklyResetTimeline: View {
     private func resetMarker(_ marker: ResetTimelineMarker) -> some View {
         let color = marker.color.opacity(marker.isPrevious ? 0.45 : 1)
         if marker.kind == .fable {
-            Rectangle().fill(color).frame(width: 9, height: 9).rotationEffect(.degrees(45))
-                .overlay(Rectangle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5).rotationEffect(.degrees(45)))
+            Rectangle().fill(color).frame(width: 7, height: 7).rotationEffect(.degrees(45))
         } else {
-            Circle().fill(color).frame(width: 13, height: 13)
-                .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 2))
+            Circle().fill(color).frame(width: 9, height: 9)
         }
     }
 

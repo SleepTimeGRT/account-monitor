@@ -172,7 +172,10 @@ struct ResetTimelineMarker: Identifiable {
         if siblings.count == 1 { return [row.provider.title, plan].compactMap { $0 }.joined(separator: " ") }
         let samePlan = siblings.filter { $0.usage?.planLabel(for: $0.provider) == plan }.count > 1
         if let plan, !samePlan { return "\(row.provider.title) \(plan)" }
-        return "\(row.provider.title) · \(row.compactName)"
+        // Fallback names already start with the provider ("Antigravity 기본 계정"); don't repeat it.
+        let name = row.compactName.hasPrefix(row.provider.title + " ")
+            ? String(row.compactName.dropFirst(row.provider.title.count + 1)) : row.compactName
+        return "\(row.provider.title) · \(name)"
     }
 }
 
