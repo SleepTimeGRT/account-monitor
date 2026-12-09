@@ -105,10 +105,12 @@ final class CacheOnlyMonitorTests: XCTestCase {
         let otherCount = await otherProviderRequests.count
         XCTAssertGreaterThan(otherCount, 0)
         XCTAssertEqual(model.pausedProviders, [.claude])
+        XCTAssertEqual(model.partialRefreshScope, "Codex, Antigravity 새로 조회 · Claude 캐시만 읽기")
         XCTAssertEqual(model.rows.map(\.id), ["managed:visible"])
         XCTAssertNil(model.notice)
 
         model.setAccountHidden(try XCTUnwrap(model.hiddenAccounts.first), hidden: false)
+        XCTAssertNil(model.partialRefreshScope)
         XCTAssertEqual(model.rows.map(\.id), ["managed:visible", "managed:hidden"])
         await model.requestOrcaRefresh()
         let restoredCount = await providerRequests.count

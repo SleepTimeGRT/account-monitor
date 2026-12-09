@@ -50,6 +50,9 @@ struct MenuSummaryView: View {
                 Button("종료") { NSApp.terminate(nil) }
             }
             .buttonStyle(.borderless).font(.caption)
+            if let scope = model.partialRefreshScope {
+                Text(scope).font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(width: 400)

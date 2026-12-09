@@ -90,6 +90,14 @@ final class MonitorModel: ObservableObject {
 
     var refreshButtonTitle: String { allProvidersPaused ? "캐시 다시 읽기" : "Orca에서 새로 조회" }
 
+    var partialRefreshScope: String? {
+        let paused = pausedProviders
+        guard !paused.isEmpty, paused.count < UsageProvider.allCases.count else { return nil }
+        let activeNames = UsageProvider.allCases.filter { !paused.contains($0) }.map(\.title).joined(separator: ", ")
+        let pausedNames = UsageProvider.allCases.filter { paused.contains($0) }.map(\.title).joined(separator: ", ")
+        return "\(activeNames) 새로 조회 · \(pausedNames) 캐시만 읽기"
+    }
+
     var refreshButtonHelp: String {
         let paused = UsageProvider.allCases.filter { pausedProviders.contains($0) }
         let active = UsageProvider.allCases.filter { !pausedProviders.contains($0) }

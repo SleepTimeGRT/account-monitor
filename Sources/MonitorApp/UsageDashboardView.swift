@@ -60,6 +60,9 @@ struct DashboardView: View {
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                if let scope = model.partialRefreshScope {
+                    Text(scope).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             SettingsLink { Image(systemName: "gearshape").font(.title3) }
