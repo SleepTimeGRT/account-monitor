@@ -35,6 +35,27 @@ final class ClaudeCLIUsageTests: XCTestCase, @unchecked Sendable {
         }
     }
 
+    func testTrustPromptCanReuseAnExistingLegacyWorkspace() async throws {
+        let fixture = try makeFixture(identityChanges: false, currentWorkspaceNeedsTrust: true)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let legacy = fixture.root.appendingPathComponent("legacy")
+        do {
+            _ = try await ClaudeCLIUsage.read(executable: fixture.executable, configDirectory: fixture.config,
+                                              expectedEmail: "member@example.test", workspace: fixture.workspace,
+                                              legacyWorkspace: legacy)
+            XCTFail("An absent legacy workspace cannot satisfy the trust prompt")
+        } catch {
+            XCTAssertEqual(error as? ClaudeCLIUsageError, .setupRequired)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let usage = try await ClaudeCLIUsage.read(executable: fixture.executable, configDirectory: fixture.config,
+                                                 expectedEmail: "member@example.test", workspace: fixture.workspace,
+                                                 legacyWorkspace: legacy)
+        XCTAssertEqual(usage.windows.map(\.usedPercent), [24, 60])
+    }
+
     func testSameEmailOrganizationChangeDiscardsUsage() async throws {
         let fixture = try makeFixture(identityChanges: false, organizationChanges: true)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -80,7 +101,8 @@ final class ClaudeCLIUsageTests: XCTestCase, @unchecked Sendable {
         XCTAssertNotNil(child.poll())
     }
 
-    private func makeFixture(identityChanges: Bool, organizationChanges: Bool = false) throws -> (root: URL, executable: URL, config: URL, workspace: URL) {
+    private func makeFixture(identityChanges: Bool, organizationChanges: Bool = false,
+                             currentWorkspaceNeedsTrust: Bool = false) throws -> (root: URL, executable: URL, config: URL, workspace: URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cli-usage-fixture-\(UUID())")
         let config = root.appendingPathComponent("config")
         let workspace = root.appendingPathComponent("workspace")
@@ -104,6 +126,11 @@ final class ClaudeCLIUsageTests: XCTestCase, @unchecked Sendable {
         if [ "$1" = --help ]; then printf '%s' '--safe-mode --strict-mcp-config --mcp-config --no-chrome --tools'; exit; fi
         test -t 0 && test -t 1 || exit 12
         [ "$#" = 9 ] && [ "$1" = --safe-mode ] && [ "$2" = --strict-mcp-config ] && [ "$3" = --mcp-config ] && [ "$4" = '{"mcpServers":{}}' ] && [ "$5" = --no-chrome ] && [ "$6" = --tools ] && [ -z "$7" ] && [ "$8" = -- ] && [ "$9" = /usage ] || exit 13
+        if [ '\(currentWorkspaceNeedsTrust)' = true ] && [ "$(basename "$(pwd)")" = workspace ]; then
+          printf '%s\\r\\n' 'Do you trust the files in this folder?'
+          sleep 20
+          exit 14
+        fi
         printf 'Current session\\r\\n24%% used\\r\\nCurrent week (all models)\\r\\n60%% used\\r\\n'
         sleep 20
         """

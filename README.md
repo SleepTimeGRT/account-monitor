@@ -27,7 +27,7 @@ The build script produces an ad-hoc-signed app for the build Mac's architecture.
 3. Read usage, reset times and original observation timestamps in the dashboard or menu bar.
 4. Choose **사용량 다시 조회** when you want to request another refresh.
 
-On opening, the app reads Orca's existing local snapshot, then requests provider-scoped refreshes. It repeats requests for stale, missing or failed observations subject to a cooldown. When Claude usage stays stale or unavailable, the app reads `/usage` from the official Claude Code CLI for each eligible visible account. It verifies the signed-in identity before and after the read. Complete CLI login and first-run setup in **CLI 열기** if required.
+On opening, the app reads Orca's existing local snapshot, then requests provider-scoped refreshes. It repeats requests for stale, missing or failed observations subject to a cooldown. When Claude usage stays stale or unavailable, the app reads `/usage` from the official Claude Code CLI for each eligible visible account. It verifies the signed-in identity before and after the read. When the current workspace needs approval, the CLI can reuse an existing approval for the previous app workspace. Complete CLI login and first-run setup in **CLI 열기** if required.
 
 Orca refreshes all accounts of a provider together. A hidden-account preference pauses that provider's Orca refresh. The app can still read individual visible Claude accounts through the CLI, including during a manual refresh. Codex and Antigravity usage continues to come from Orca. Orca can also refresh independently.
 

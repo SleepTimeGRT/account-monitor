@@ -20,12 +20,30 @@ public enum ClaudeCLIUsageError: Error, LocalizedError, Sendable, Equatable {
 
 public enum ClaudeCLIUsage {
     public static func read(executable: URL, configDirectory: URL?, expectedEmail: String) async throws -> UsageSnapshot {
-        let workspace = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/account-monitor/CLI Workspace", isDirectory: true)
-        return try await read(executable: executable, configDirectory: configDirectory, expectedEmail: expectedEmail, workspace: workspace)
+        let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let workspace = support.appendingPathComponent("account-monitor/CLI Workspace", isDirectory: true)
+        let legacyWorkspace = support.appendingPathComponent("Claude Account Monitor/Usage Workspace", isDirectory: true)
+        return try await read(executable: executable, configDirectory: configDirectory, expectedEmail: expectedEmail,
+                              workspace: workspace, legacyWorkspace: legacyWorkspace)
     }
 
-    static func read(executable: URL, configDirectory: URL?, expectedEmail: String, workspace: URL) async throws -> UsageSnapshot {
+    static func read(executable: URL, configDirectory: URL?, expectedEmail: String, workspace: URL,
+                     legacyWorkspace: URL? = nil) async throws -> UsageSnapshot {
+        do {
+            return try await readUsage(executable: executable, configDirectory: configDirectory,
+                                       expectedEmail: expectedEmail, workspace: workspace)
+        } catch ClaudeCLIUsageError.setupRequired {
+            // Claude keeps trust per workspace. Let the CLI check its existing approval in the old folder.
+            guard let legacyWorkspace, (try? validateDirectory(legacyWorkspace)) != nil else {
+                throw ClaudeCLIUsageError.setupRequired
+            }
+            return try await readUsage(executable: executable, configDirectory: configDirectory,
+                                       expectedEmail: expectedEmail, workspace: legacyWorkspace)
+        }
+    }
+
+    private static func readUsage(executable: URL, configDirectory: URL?, expectedEmail: String,
+                                  workspace: URL) async throws -> UsageSnapshot {
         try Task.checkCancellation()
         let directory = configDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true)
         try validateDirectory(directory)
