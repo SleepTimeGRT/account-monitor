@@ -120,6 +120,7 @@ struct MenuSummaryView: View {
                     Text(row.compactName).font(.callout.weight(.semibold)).lineLimit(1)
                     let status = [row.usage?.planLabel(for: row.provider), row.isSelected ? "Orca 선택" : nil,
                                   row.needsSignIn ? "로그인 필요" : nil,
+                                  row.usesClaudeCLI ? "CLI 조회" : nil,
                                   cached && row.usage != nil ? "이전 관측" : nil]
                         .compactMap { $0 }.joined(separator: " · ")
                     if !status.isEmpty {

@@ -25,11 +25,13 @@ The build script produces an ad-hoc-signed app for the build Mac's architecture.
 1. Start Orca and configure the accounts you want to monitor.
 2. Open account-monitor and select the local Orca installation in Settings if detection needs adjustment.
 3. Read usage, reset times and original observation timestamps in the dashboard or menu bar.
-4. Choose **Orca에서 새로 조회** when you want to request another refresh.
+4. Choose **사용량 다시 조회** when you want to request another refresh.
 
-On opening, the app reads Orca's existing local snapshot, then asks Orca to refresh Claude, Codex and Antigravity usage, one provider-scoped request each, and repeats the request for providers whose observations are stale or missing, or whose last refresh failed, subject to a cooldown. **Orca에서 새로 조회** requests a manual refresh. A failed refresh for one provider marks only that provider's rows as previous observations. After a completed request, the app displays the snapshot returned by Orca.
+On opening, the app reads Orca's existing local snapshot, then requests provider-scoped refreshes. It repeats requests for stale, missing or failed observations subject to a cooldown. When Claude usage stays stale or unavailable, the app reads `/usage` from the official Claude Code CLI for each eligible visible account. It verifies the signed-in identity before and after the read. Complete CLI login and first-run setup in **CLI 열기** if required.
 
-Orca refreshes all accounts of a provider together. While a provider has a hidden-account preference, Account Monitor reads that provider from the existing cache only and does not send its provider refresh; other providers keep refreshing. When every provider is paused this way, the refresh button becomes **캐시 다시 읽기**. Orca can still refresh accounts through its own polling or user actions.
+Orca refreshes all accounts of a provider together. A hidden-account preference pauses that provider's Orca refresh. The app can still read individual visible Claude accounts through the CLI, including during a manual refresh. Codex and Antigravity usage continues to come from Orca. Orca can also refresh independently.
+
+The app remembers previously observed Claude account identities in local preferences so the CLI can reuse their existing configuration directories when Orca is unavailable. A new installation still needs a successful Orca read to discover those accounts. CLI usage is marked **CLI 조회**. Reset credits continue to depend on Orca's observations.
 
 Missing, unsupported or unparseable quota remains unknown. A failed refresh preserves the last observation with its original timestamp and age. Reading the cache again does not make an old observation recent.
 

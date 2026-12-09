@@ -10,11 +10,12 @@ struct AccountRow: Identifiable {
     let orcaAccountID: String?
     var shortName: String? = nil
     var compactName: String { shortName ?? name }
+    var usesClaudeCLI: Bool { usage?.source == "Claude CLI /usage" }
     var canOpenCLI: Bool { provider == .claude && chromeEmail != nil && (orcaAccountID != nil || id == "system") }
     /// Antigravity has no web account page to open.
     var canOpenChrome: Bool { chromeEmail != nil && provider != .antigravity }
     let needsSignIn: Bool
-    let usage: UsageSnapshot?
+    var usage: UsageSnapshot?
     let isSelected: Bool
 
     var preferenceID: String {
@@ -39,6 +40,7 @@ struct AccountRow: Identifiable {
 
     var status: String {
         if needsSignIn { return "Orca에서 로그인 필요" }
+        if usesClaudeCLI { return "Claude CLI /usage" }
         return usage == nil ? "사용량 확인 불가" : "Orca 캐시"
     }
 
@@ -63,6 +65,7 @@ struct ProviderSection: Identifiable {
 final class MonitorModel: ObservableObject {
     typealias SnapshotReader = @Sendable (String) async throws -> OrcaSnapshot
     typealias SnapshotRequester = @Sendable (String, UsageProvider) async throws -> OrcaSnapshot
+    typealias ClaudeUsageReader = @Sendable (ClaudeUsageAccount) async throws -> UsageSnapshot
 
     @Published private(set) var rows: [AccountRow] = []
     @Published private(set) var notice: String?
@@ -72,14 +75,17 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var cacheReadFailed = false
     /// Providers whose most recent refresh request failed.
     @Published private(set) var failedProviders: Set<UsageProvider> = []
+    @Published private(set) var claudeUsageFailures: [String: String] = [:]
     @Published private(set) var orcaExecutable: String
     @Published private var openingCLI: Set<String> = []
     @Published private var cliErrors: [String: String] = [:]
 
     private static let hiddenPreference = "hiddenAccountIDs"
+    private static let knownClaudeAccountsPreference = "knownClaudeUsageAccounts"
     private let preferences: UserDefaults
     @Published private var hiddenIDs: Set<String>
     private var allRows: [AccountRow] = []
+    private var cliUsage: [String: UsageSnapshot] = [:]
     private let terminalWindows = ClaudeTerminalWindows()
 
     var hiddenAccounts: [AccountRow] { allRows.filter { hiddenIDs.contains($0.preferenceID) } }
@@ -88,10 +94,16 @@ final class MonitorModel: ObservableObject {
     var pausedProviders: Set<UsageProvider> { Set(hiddenIDs.map(AccountRow.provider(forPreferenceID:))) }
     var allProvidersPaused: Bool { pausedProviders.count == UsageProvider.allCases.count }
 
-    var refreshButtonTitle: String { allProvidersPaused ? "캐시 다시 읽기" : "Orca에서 새로 조회" }
+    var refreshButtonTitle: String {
+        if readClaudeUsage != nil { return "사용량 다시 조회" }
+        return allProvidersPaused ? "캐시 다시 읽기" : "Orca에서 새로 조회"
+    }
 
     var partialRefreshScope: String? {
         let paused = pausedProviders
+        if readClaudeUsage != nil, paused.contains(.claude) {
+            return "Claude는 표시 중인 계정만 CLI로 조회합니다."
+        }
         guard !paused.isEmpty, paused.count < UsageProvider.allCases.count else { return nil }
         let activeNames = UsageProvider.allCases.filter { !paused.contains($0) }.map(\.title).joined(separator: ", ")
         let pausedNames = UsageProvider.allCases.filter { paused.contains($0) }.map(\.title).joined(separator: ", ")
@@ -101,10 +113,10 @@ final class MonitorModel: ObservableObject {
     var refreshButtonHelp: String {
         let paused = UsageProvider.allCases.filter { pausedProviders.contains($0) }
         let active = UsageProvider.allCases.filter { !pausedProviders.contains($0) }
-        if active.isEmpty { return "숨긴 계정을 새로 조회하지 않도록 Orca에 저장된 캐시만 읽습니다." }
-        let request = "Orca에 \(active.map(\.title).joined(separator: ", ")) 사용량 갱신을 요청합니다."
-        return paused.isEmpty ? request
-            : request + " 숨긴 계정이 있는 \(paused.map(\.title).joined(separator: ", "))는 캐시만 읽습니다."
+        let request = active.isEmpty ? nil : "Orca에 \(active.map(\.title).joined(separator: ", ")) 사용량 갱신을 요청합니다."
+        let cache = paused.isEmpty ? nil : "Orca에서는 \(paused.map(\.title).joined(separator: ", ")) 캐시만 읽습니다."
+        let cli = readClaudeUsage == nil ? nil : "Claude 사용량이 부족하면 표시 중인 계정의 공식 CLI에서 확인합니다."
+        return [request, cache, cli].compactMap { $0 }.joined(separator: " ")
     }
     var hiddenAccountCount: Int { hiddenIDs.count }
 
@@ -114,10 +126,13 @@ final class MonitorModel: ObservableObject {
 
     private let readSnapshot: SnapshotReader
     private let requestSnapshot: SnapshotRequester
+    private let readClaudeUsage: ClaudeUsageReader?
     private let now: () -> Date
     private var polling: Task<Void, Never>?
+    private var currentClaudeProbe: (id: String, task: Task<UsageSnapshot, Error>)?
     private var isShuttingDown = false
     private var lastRequestAt: Date?
+    private var lastClaudeCLIRequestAt: Date?
     private let requestInterval: TimeInterval = 300
 
     /// Orca's selected Claude account, which the overview summarizes.
@@ -138,11 +153,7 @@ final class MonitorModel: ObservableObject {
 
     /// Whether a row's values are a previous observation that still needs confirming.
     func isCached(_ row: AccountRow, at date: Date) -> Bool {
-        cacheReadFailed || failedProviders.contains(row.provider) || row.quotaNeedsRefresh(at: date)
-    }
-
-    func refreshFailed(for provider: UsageProvider) -> Bool {
-        cacheReadFailed || failedProviders.contains(provider)
+        row.quotaNeedsRefresh(at: date) || (!row.usesClaudeCLI && (cacheReadFailed || failedProviders.contains(row.provider)))
     }
 
     init(orcaExecutable: String? = nil, preferences: UserDefaults = .standard,
@@ -152,12 +163,14 @@ final class MonitorModel: ObservableObject {
          requestSnapshot: @escaping SnapshotRequester = { path, provider in
              try await OrcaLocalRPCClient(orcaExecutable: URL(fileURLWithPath: path)).refreshSnapshot(provider: provider)
          },
+         readClaudeUsage: ClaudeUsageReader? = nil,
          now: @escaping () -> Date = { .now }) {
         self.preferences = preferences
         self.hiddenIDs = Set(preferences.stringArray(forKey: Self.hiddenPreference) ?? [])
         self.orcaExecutable = orcaExecutable ?? preferences.string(forKey: "orcaExecutable") ?? ""
         self.readSnapshot = readSnapshot
         self.requestSnapshot = requestSnapshot
+        self.readClaudeUsage = readClaudeUsage
         self.now = now
     }
 
@@ -176,6 +189,7 @@ final class MonitorModel: ObservableObject {
     func shutdown() {
         isShuttingDown = true
         polling?.cancel()
+        currentClaudeProbe?.task.cancel()
         polling = nil
         terminalWindows.closeAll()
     }
@@ -189,6 +203,7 @@ final class MonitorModel: ObservableObject {
         rows = []
         lastCheckedAt = nil
         lastRequestAt = nil
+        lastClaudeCLIRequestAt = nil
         await refreshAutomatically(onLaunch: true)
     }
 
@@ -201,8 +216,10 @@ final class MonitorModel: ObservableObject {
     }
 
     func setAccountHidden(_ row: AccountRow, hidden: Bool) {
-        if hidden { hiddenIDs.insert(row.preferenceID) }
-        else { hiddenIDs.remove(row.preferenceID) }
+        if hidden {
+            hiddenIDs.insert(row.preferenceID)
+            if currentClaudeProbe?.id == row.preferenceID { currentClaudeProbe?.task.cancel() }
+        } else { hiddenIDs.remove(row.preferenceID) }
         persistAccountVisibility()
     }
 
@@ -267,8 +284,14 @@ final class MonitorModel: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
+        await updateOrca(trigger: trigger, pausedAtStart: pausedAtStart)
+        await updateClaudeFromCLI(trigger: trigger, claudeWasPaused: pausedAtStart.contains(.claude))
+    }
+
+    private func updateOrca(trigger: RefreshTrigger, pausedAtStart: Set<UsageProvider>) async {
         let executable = resolvedOrcaExecutable
         guard !executable.isEmpty else {
+            cacheReadFailed = true
             notice = "Orca를 설치하고 실행한 뒤 사용량을 확인하세요."
             return
         }
@@ -282,7 +305,7 @@ final class MonitorModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled else { return }
                 cacheReadFailed = true
-                notice = "Orca 캐시를 읽을 수 없습니다. 이전 값은 마지막 관측입니다."
+                notice = "Orca 캐시를 읽을 수 없습니다. 이전 Orca 값을 표시합니다."
                 return
             }
         }
@@ -322,9 +345,71 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    private func updateClaudeFromCLI(trigger: RefreshTrigger, claudeWasPaused: Bool) async {
+        guard let readClaudeUsage, !isShuttingDown, !Task.isCancelled else { return }
+        let date = now()
+        if trigger != .manual, let lastClaudeCLIRequestAt,
+           date >= lastClaudeCLIRequestAt, date.timeIntervalSince(lastClaudeCLIRequestAt) < requestInterval { return }
+
+        if !allRows.contains(where: { $0.provider == .claude }),
+           cacheReadFailed || failedProviders.contains(.claude),
+           let saved = preferences.data(forKey: Self.knownClaudeAccountsPreference),
+           let accounts = try? JSONDecoder().decode([ClaudeUsageAccount].self, from: saved) {
+            allRows.insert(contentsOf: accounts.map(\.row), at: 0)
+            updateVisibleRows()
+        }
+
+        let force = trigger == .manual && (claudeWasPaused || pausedProviders.contains(.claude))
+        let candidates = rows.filter { $0.provider == .claude && (force || isCached($0, at: date)) }
+        var failed = false
+        for row in candidates {
+            guard !isShuttingDown, !Task.isCancelled else { return }
+            guard !hiddenIDs.contains(row.preferenceID), let account = ClaudeUsageAccount(row: row) else { continue }
+            lastClaudeCLIRequestAt = date
+            let task = Task { try await readClaudeUsage(account) }
+            currentClaudeProbe = (row.preferenceID, task)
+            defer { currentClaudeProbe = nil }
+            do {
+                let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                guard !isShuttingDown, !Task.isCancelled else { return }
+                guard !hiddenIDs.contains(row.preferenceID) else { continue }
+                guard result.error == nil, !result.windows.isEmpty,
+                      result.email?.caseInsensitiveCompare(account.email) == .orderedSame else {
+                    claudeUsageFailures[row.id] = "Claude CLI 사용량을 이 계정과 일치하는 값으로 확인하지 못했습니다."
+                    failed = true
+                    continue
+                }
+                claudeUsageFailures.removeValue(forKey: row.id)
+                cliUsage[row.id] = UsageSnapshot(windows: result.windows, observedAt: result.observedAt,
+                                                 source: "Claude CLI /usage", email: result.email,
+                                                 planType: result.planType ?? row.usage?.planType)
+                updateVisibleRows()
+            } catch {
+                guard !Task.isCancelled else { return }
+                guard !hiddenIDs.contains(row.preferenceID) else { continue }
+                claudeUsageFailures[row.id] = (error as? ClaudeCLIUsageError)?.errorDescription
+                    ?? "Claude CLI 또는 이 계정의 로컬 프로필을 확인하지 못했습니다."
+                failed = true
+            }
+        }
+        if failed {
+            let detail = "일부 Claude 계정의 CLI 사용량을 확인하지 못했습니다. 계정 행을 펼치면 이유를 볼 수 있습니다."
+            notice = [notice, detail].compactMap { $0 }.joined(separator: "\n")
+        }
+    }
+
     private func apply(_ snapshot: OrcaSnapshot) {
         allRows = snapshot.providers.flatMap(rows(for:))
-        lastCheckedAt = now()
+        let date = now()
+        if !failedProviders.contains(.claude) {
+            for row in allRows where row.provider == .claude && !row.quotaNeedsRefresh(at: date) {
+                claudeUsageFailures.removeValue(forKey: row.id)
+            }
+        }
+        if readClaudeUsage != nil, let data = try? JSONEncoder().encode(allRows.compactMap(ClaudeUsageAccount.init(row:))) {
+            preferences.set(data, forKey: Self.knownClaudeAccountsPreference)
+        }
+        lastCheckedAt = date
         if allRows.isEmpty {
             notice = "Orca에 표시할 Claude·Codex·Antigravity 계정이나 사용량이 없습니다."
         } else if failedProviders.isEmpty {
@@ -370,6 +455,11 @@ final class MonitorModel: ObservableObject {
         let nameCounts = Dictionary(grouping: labels, by: { "\($0.row.provider.rawValue)|\($0.name.lowercased())" }).mapValues(\.count)
         rows = labels.map { label in
             var row = label.row
+            if let fallback = cliUsage[row.id], !row.needsSignIn,
+               let email = row.chromeEmail, fallback.email?.caseInsensitiveCompare(email) == .orderedSame,
+               row.usage == nil || row.usage?.error != nil || fallback.observedAt > (row.usage?.observedAt ?? .distantPast) {
+                row.usage = fallback
+            }
             if let domain = label.domain,
                domain == "gmail.com" || domainCounts["\(row.provider.rawValue)|\(domain)", default: 0] > 1,
                nameCounts["\(row.provider.rawValue)|\(label.name.lowercased())"] == 1 {

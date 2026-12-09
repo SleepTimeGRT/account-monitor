@@ -136,6 +136,56 @@ final class OrcaLocalRPCClientTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(actual, directory)
     }
 
+    func testLocalClaudeDirectoryCanBeVerifiedWithoutRunningOrca() throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        let directory = try f.createClaudeProfile()
+        try FileManager.default.removeItem(at: f.metadata)
+        try FileManager.default.removeItem(at: f.buildManifest)
+        try FileManager.default.removeItem(at: f.executable)
+
+        XCTAssertEqual(try f.client.verifiedLocalClaudeConfigDirectory(accountID: "account-1"), directory)
+        XCTAssertEqual(f.statusRequestCount, 0)
+    }
+
+    func testLocalClaudeDirectoryRejectsInvalidIDsAndUnsafeProfiles() throws {
+        let f = try RPCFixture(); defer { f.clean() }
+        _ = try f.createClaudeProfile()
+        for id in ["", "system", "../account-1", "account/one", "account 1", String(repeating: "a", count: 257)] {
+            XCTAssertThrowsError(try f.client.verifiedLocalClaudeConfigDirectory(accountID: id)) { error in
+                XCTAssertEqual(error as? OrcaRPCError, .validation)
+            }
+        }
+
+        for mode in ["account", "version", "runtime", "distro", "markerMode", "homeMode", "markerLink", "homeLink"] {
+            let fixture = try RPCFixture(); defer { fixture.clean() }
+            let home = try fixture.createClaudeProfile()
+            let marker = home.deletingLastPathComponent().appendingPathComponent("profile.json")
+            var object: [String: Any] = ["version": 1, "accountId": "account-1", "runtime": "host"]
+            switch mode {
+            case "account": object["accountId"] = "another-account"
+            case "version": object["version"] = 2
+            case "runtime": object["runtime"] = "wsl"
+            case "distro": object["distro"] = "fixture-distro"
+            case "markerMode": chmod(marker.path, 0o644)
+            case "homeMode": chmod(home.path, 0o777)
+            case "markerLink":
+                let target = fixture.root.appendingPathComponent("marker-target.json")
+                try FileManager.default.moveItem(at: marker, to: target)
+                try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: target)
+            case "homeLink":
+                try FileManager.default.removeItem(at: home)
+                try FileManager.default.createSymbolicLink(at: home, withDestinationURL: fixture.root)
+            default: XCTFail("unknown fixture")
+            }
+            if ["account", "version", "runtime", "distro"].contains(mode) {
+                try fixture.writeJSON(object, to: marker)
+            }
+            XCTAssertThrowsError(try fixture.client.verifiedLocalClaudeConfigDirectory(accountID: "account-1"), mode) { error in
+                XCTAssertEqual(error as? OrcaRPCError, .validation)
+            }
+        }
+    }
+
     func testVerifiedClaudeDirectoryRejectsIdentityAndOwnershipDrift() async throws {
         for mode in ["email", "duplicate", "remote", "system", "missingMarker", "wrongMarker", "symlink"] {
             let f = try RPCFixture(); defer { f.clean() }

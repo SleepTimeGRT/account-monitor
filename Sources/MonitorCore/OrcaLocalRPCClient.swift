@@ -51,9 +51,8 @@ public struct OrcaLocalRPCClient: Sendable {
     /// Resolves an existing host-managed profile without reading Claude authentication data.
     public func verifiedClaudeConfigDirectory(accountID: String, expectedEmail: String) async throws -> URL {
         let email = expectedEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !accountID.isEmpty, accountID != "system", accountID.utf8.count <= 256,
-              accountID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }),
-              !email.isEmpty else { throw OrcaRPCError.validation }
+        try Self.validateManagedAccountID(accountID)
+        guard !email.isEmpty else { throw OrcaRPCError.validation }
         let result = try await call("accounts.list", params: ["refreshUsage": false, "refreshStaleUsage": false])
         guard let claude = result["claude"] as? [String: Any],
               let roster = claude["accounts"] as? [[String: Any]] else { throw OrcaRPCError.validation }
@@ -66,6 +65,14 @@ public struct OrcaLocalRPCClient: Sendable {
             throw OrcaRPCError.validation
         }
 
+        return try verifiedLocalClaudeConfigDirectory(accountID: accountID)
+    }
+
+    /// Validates a host profile on disk while Orca is unavailable. The caller must independently
+    /// verify the official CLI's signed-in identity before attributing usage to an account.
+    public func verifiedLocalClaudeConfigDirectory(accountID: String) throws -> URL {
+        try Self.validateManagedAccountID(accountID)
+        try Self.securePath(userDataDirectory, directory: true)
         let profiles = userDataDirectory.appendingPathComponent("claude-profiles", isDirectory: true)
         let profile = profiles.appendingPathComponent(accountID, isDirectory: true)
         let home = profile.appendingPathComponent("home", isDirectory: true)
@@ -77,6 +84,13 @@ public struct OrcaLocalRPCClient: Sendable {
               marker["runtime"] as? String == "host",
               marker["distro"] == nil || marker["distro"] is NSNull else { throw OrcaRPCError.validation }
         return home
+    }
+
+    private static func validateManagedAccountID(_ accountID: String) throws {
+        guard !accountID.isEmpty, accountID != "system", accountID.utf8.count <= 256,
+              accountID.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else {
+            throw OrcaRPCError.validation
+        }
     }
 
     private func snapshot(params: [String: Any], timeout: TimeInterval? = nil) async throws -> OrcaSnapshot {

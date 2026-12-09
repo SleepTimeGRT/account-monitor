@@ -15,7 +15,7 @@ struct DashboardView: View {
         // An account refresh can finish between timeline ticks.
         let now = max(referenceDate, Date.now)
         let selected = model.selectedAccount
-        let markers = ResetTimelineMarker.markers(for: model.rows, now: now) { model.refreshFailed(for: $0) }
+        let markers = ResetTimelineMarker.markers(for: model.rows, now: now) { model.isCached($0, at: now) }
         let nextOverall = markers.first { $0.kind == .overall }
             .map { (name: $0.title, date: $0.date, observedAt: $0.isPrevious ? $0.observedAt : nil) }
 
@@ -178,6 +178,7 @@ struct DashboardView: View {
                     Text(row.compactName).font(.headline).lineLimit(1)
                     let status = [row.usage?.planLabel(for: row.provider), isSelected ? "Orca 선택" : nil,
                                   row.needsSignIn ? "로그인 필요" : nil,
+                                  row.usesClaudeCLI ? "CLI 조회" : nil,
                                   cached && row.usage != nil ? "이전 관측" : nil]
                         .compactMap { $0 }.joined(separator: " · ")
                     if !status.isEmpty {

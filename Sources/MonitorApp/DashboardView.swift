@@ -10,6 +10,9 @@ struct DashboardAccountDetails: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(row.name).fontWeight(.semibold).textSelection(.enabled)
             Text(row.status)
+            if let issue = model.claudeUsageFailures[row.id] {
+                Text(issue).font(.caption).foregroundStyle(.secondary)
+            }
             if let usage = row.usage {
                 if usage.observedAt.timeIntervalSince1970 > 0 {
                     Text("마지막 관측 · \(DashboardWeeklyReset.label(usage.observedAt)) KST")

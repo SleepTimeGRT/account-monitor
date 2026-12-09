@@ -148,10 +148,10 @@ struct ResetTimelineMarker: Identifiable {
     let help: String
 
     @MainActor
-    static func markers(for rows: [AccountRow], now: Date, refreshFailed: (UsageProvider) -> Bool) -> [ResetTimelineMarker] {
+    static func markers(for rows: [AccountRow], now: Date, isCached: (AccountRow) -> Bool) -> [ResetTimelineMarker] {
         rows.enumerated().flatMap { index, row -> [ResetTimelineMarker] in
             guard !row.needsSignIn, let usage = row.usage else { return [] }
-            let previous = refreshFailed(row.provider) || usage.isStale(at: now)
+            let previous = isCached(row)
             let title = timelineTitle(row, among: rows)
             return DashboardWeeklyReset.events(in: usage, now: now).map { event in
                 ResetTimelineMarker(id: "\(row.id)|\(event.kind.rawValue)",

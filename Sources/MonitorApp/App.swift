@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct AccountMonitorApp: App {
-    @StateObject private var model = MonitorModel()
+    @StateObject private var model = MonitorModel(readClaudeUsage: ClaudeUsageAccount.read)
     @NSApplicationDelegateAdaptor(MonitorAppDelegate.self) private var appDelegate
 
     var body: some Scene {

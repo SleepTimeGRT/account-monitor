@@ -18,7 +18,7 @@ struct SettingsView: View {
 
                 if model.hasHiddenAccounts {
                     Section("숨긴 계정") {
-                        Text("숨긴 계정이 있는 서비스(\(UsageProvider.allCases.filter { model.pausedProviders.contains($0) }.map(\.title).joined(separator: ", ")))는 Orca 캐시만 읽습니다. 그 서비스의 계정을 모두 다시 표시하면 사용량 갱신 요청을 재개합니다.")
+                        Text("Orca에서는 숨긴 계정이 있는 서비스의 캐시만 읽습니다. 표시 중인 Claude 계정은 CLI로 개별 조회할 수 있습니다.")
                             .font(.caption).foregroundStyle(.secondary)
                         ForEach(model.hiddenAccounts) { row in
                             HStack(spacing: 12) {
