@@ -193,6 +193,7 @@ struct DashboardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("account-details-toggle")
         .help(isExpanded ? "계정 상세 접기" : "계정 상세 펼치기")
         .accessibilityHint(isExpanded ? "계정 상세를 접습니다" : "사용량 관측 시각과 계정 상태를 봅니다")
     }

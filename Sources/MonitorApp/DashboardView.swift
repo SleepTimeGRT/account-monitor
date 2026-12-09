@@ -10,9 +10,6 @@ struct DashboardAccountDetails: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(row.name).fontWeight(.semibold).textSelection(.enabled)
             Text(row.status)
-            if let issue = model.claudeUsageFailures[row.id] {
-                Text(issue).font(.caption).foregroundStyle(.secondary)
-            }
             if let usage = row.usage {
                 if usage.observedAt.timeIntervalSince1970 > 0 {
                     Text("마지막 관측 · \(DashboardWeeklyReset.label(usage.observedAt)) KST")
@@ -48,6 +45,9 @@ struct AccountActionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
+            if let issue = model.claudeUsageFailures[row.id] {
+                Text(issue.message).font(.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: 16) {
                 if row.canOpenChrome, let email = row.chromeEmail {
                     ChromeProfileButton(accountID: row.id, email: email, provider: row.provider).id(email)
@@ -59,6 +59,14 @@ struct AccountActionsView: View {
                         Label(model.isOpeningCLI(row.id) ? "CLI 여는 중…" : "CLI 열기", systemImage: "terminal")
                     }
                     .disabled(model.isOpeningCLI(row.id))
+                    if model.needsClaudeUsageSetup(row) {
+                        Button {
+                            Task { await model.openCLI(row, usageSetup: true) }
+                        } label: {
+                            Label("사용량 조회 설정", systemImage: "checkmark.shield")
+                        }
+                        .disabled(model.isOpeningCLI(row.id) || model.isRefreshing)
+                    }
                 }
                 Spacer(minLength: 0)
                 Button {

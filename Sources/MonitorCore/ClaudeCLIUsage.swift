@@ -7,7 +7,7 @@ public enum ClaudeCLIUsageError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .identityMismatch: "Claude CLI의 로그인 계정이 사용량 계정과 일치하지 않습니다."
-        case .setupRequired: "CLI 열기에서 Claude 초기 설정과 작업 폴더 승인을 완료하세요."
+        case .setupRequired: "사용량 조회 설정에서 이 계정의 작업 폴더 승인을 완료하세요."
         case .unsupportedCLI: "Claude CLI를 최신 버전으로 업데이트하세요."
         case .unsupportedScreen: "Claude CLI 사용량 화면을 해석할 수 없습니다."
         case .timedOut: "Claude CLI 사용량 조회 시간이 초과되었습니다."
@@ -19,9 +19,18 @@ public enum ClaudeCLIUsageError: Error, LocalizedError, Sendable, Equatable {
 }
 
 public enum ClaudeCLIUsage {
+    public static var workspace: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/account-monitor/CLI Workspace", isDirectory: true)
+    }
+
+    /// Foreground setup uses the same isolated CLI startup as a background usage read.
+    public static var setupArguments: [String] {
+        ["--safe-mode", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--no-chrome", "--tools", ""]
+    }
+
     public static func read(executable: URL, configDirectory: URL?, expectedEmail: String) async throws -> UsageSnapshot {
         let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        let workspace = support.appendingPathComponent("account-monitor/CLI Workspace", isDirectory: true)
         let legacyWorkspace = support.appendingPathComponent("Claude Account Monitor/Usage Workspace", isDirectory: true)
         return try await read(executable: executable, configDirectory: configDirectory, expectedEmail: expectedEmail,
                               workspace: workspace, legacyWorkspace: legacyWorkspace)
@@ -59,7 +68,7 @@ public enum ClaudeCLIUsage {
             throw ClaudeCLIUsageError.unsupportedCLI
         }
         let child = try CLIUsageCommand(executable: executable,
-                                        arguments: ["--safe-mode", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}", "--no-chrome", "--tools", "", "--", "/usage"],
+                                        arguments: setupArguments + ["--", "/usage"],
                                         environment: environment, directory: workspace, terminal: true)
         let screen = CLIUsageStableScreen()
         let output = try await child.collect(timeout: 25) { screen.isReady($0) }
@@ -73,7 +82,7 @@ public enum ClaudeCLIUsage {
                              email: expectedEmail, error: usage.error, planType: before.subscription)
     }
 
-    static func environment(configDirectory: URL, inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+    public static func environment(configDirectory: URL, inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let allowed = ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "CLAUDECODE"]
         var result = inherited.filter { allowed.contains($0.key) }
         let home = inherited["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path

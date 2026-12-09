@@ -61,6 +61,11 @@ struct ProviderSection: Identifiable {
     var id: String { provider.rawValue }
 }
 
+struct ClaudeUsageIssue {
+    let message: String
+    let needsWorkspaceSetup: Bool
+}
+
 @MainActor
 final class MonitorModel: ObservableObject {
     typealias SnapshotReader = @Sendable (String) async throws -> OrcaSnapshot
@@ -75,7 +80,7 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var cacheReadFailed = false
     /// Providers whose most recent refresh request failed.
     @Published private(set) var failedProviders: Set<UsageProvider> = []
-    @Published private(set) var claudeUsageFailures: [String: String] = [:]
+    @Published private(set) var claudeUsageFailures: [String: ClaudeUsageIssue] = [:]
     @Published private(set) var orcaExecutable: String
     @Published private var openingCLI: Set<String> = []
     @Published private var cliErrors: [String: String] = [:]
@@ -236,8 +241,13 @@ final class MonitorModel: ObservableObject {
     func isOpeningCLI(_ id: String) -> Bool { openingCLI.contains(id) }
     func cliError(for id: String) -> String? { cliErrors[id] }
 
-    func openCLI(_ row: AccountRow) async {
+    func needsClaudeUsageSetup(_ row: AccountRow) -> Bool {
+        !hiddenIDs.contains(row.preferenceID) && claudeUsageFailures[row.id]?.needsWorkspaceSetup == true
+    }
+
+    func openCLI(_ row: AccountRow, usageSetup: Bool = false) async {
         guard !isShuttingDown, row.canOpenCLI, let email = row.chromeEmail,
+              !usageSetup || (!isRefreshing && needsClaudeUsageSetup(row)),
               rows.contains(where: { $0.id == row.id && $0.chromeEmail == email }),
               openingCLI.insert(row.id).inserted else { return }
         cliErrors.removeValue(forKey: row.id)
@@ -268,7 +278,7 @@ final class MonitorModel: ObservableObject {
               rows.contains(where: { $0.id == row.id && $0.chromeEmail == email }) else { return }
         do {
             try terminalWindows.open(id: row.id + "\u{0}" + email.lowercased(),
-                                     title: row.name, configDirectory: configDirectory)
+                                     title: row.name, configDirectory: configDirectory, usageSetup: usageSetup)
         } catch {
             cliErrors[row.id] = (error as? LocalizedError)?.errorDescription ?? "Claude CLI를 열지 못했습니다."
         }
@@ -375,7 +385,8 @@ final class MonitorModel: ObservableObject {
                 guard !hiddenIDs.contains(row.preferenceID) else { continue }
                 guard result.error == nil, !result.windows.isEmpty,
                       result.email?.caseInsensitiveCompare(account.email) == .orderedSame else {
-                    claudeUsageFailures[row.id] = "Claude CLI 사용량을 이 계정과 일치하는 값으로 확인하지 못했습니다."
+                    claudeUsageFailures[row.id] = ClaudeUsageIssue(
+                        message: "Claude CLI 사용량을 이 계정과 일치하는 값으로 확인하지 못했습니다.", needsWorkspaceSetup: false)
                     failed = true
                     continue
                 }
@@ -387,8 +398,10 @@ final class MonitorModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled else { return }
                 guard !hiddenIDs.contains(row.preferenceID) else { continue }
-                claudeUsageFailures[row.id] = (error as? ClaudeCLIUsageError)?.errorDescription
-                    ?? "Claude CLI 또는 이 계정의 로컬 프로필을 확인하지 못했습니다."
+                let cliError = error as? ClaudeCLIUsageError
+                claudeUsageFailures[row.id] = ClaudeUsageIssue(
+                    message: cliError?.errorDescription ?? "Claude CLI 또는 이 계정의 로컬 프로필을 확인하지 못했습니다.",
+                    needsWorkspaceSetup: cliError == .setupRequired)
                 failed = true
             }
         }

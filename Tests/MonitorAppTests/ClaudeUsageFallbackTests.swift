@@ -119,6 +119,38 @@ final class ClaudeUsageFallbackTests: XCTestCase {
         XCTAssertNotNil(model.notice)
     }
 
+    func testWorkspaceSetupIsOnlyOfferedForTheVisibleAccountThatNeedsIt() async throws {
+        let suite = "account-monitor-cli-setup-\(UUID())"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        preferences.set(["managed:hidden"], forKey: "hiddenAccountIDs")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let cached = makeSnapshot(observedAt: now - 900)
+        let snapshot = OrcaSnapshot(
+            accounts: cached.accounts + [.init(id: "ready", email: "ready@example.test", needsSignIn: false, runtime: "host")],
+            usageByAccountID: cached.usageByAccountID, systemUsage: nil, selectedAccountID: "visible", warnings: []
+        )
+        let model = MonitorModel(orcaExecutable: "/fixture/orca", preferences: preferences,
+                                 readSnapshot: { _ in snapshot }, requestSnapshot: { _, _ in snapshot },
+                                 readClaudeUsage: { account in
+                                     if account.accountID == "visible" { throw ClaudeCLIUsageError.setupRequired }
+                                     return UsageSnapshot(windows: [.init(id: "session", title: "5 hours", usedPercent: 22)],
+                                                          observedAt: now, source: "Claude CLI /usage", email: account.email)
+                                 }, now: { now })
+
+        await model.requestOrcaRefresh()
+
+        let setup = try XCTUnwrap(model.rows.first { $0.id == "managed:visible" })
+        let success = try XCTUnwrap(model.rows.first { $0.id == "managed:ready" })
+        let hidden = try XCTUnwrap(model.hiddenAccounts.first)
+        XCTAssertTrue(model.needsClaudeUsageSetup(setup))
+        XCTAssertFalse(model.needsClaudeUsageSetup(success))
+        XCTAssertFalse(model.needsClaudeUsageSetup(hidden))
+        XCTAssertEqual(setup.usage?.observedAt, now - 900)
+        XCTAssertTrue(success.usesClaudeCLI)
+        XCTAssertEqual(preferences.stringArray(forKey: "hiddenAccountIDs"), ["managed:hidden"])
+    }
+
     private func makeSnapshot(observedAt: Date) -> OrcaSnapshot {
         let oldUsage = UsageSnapshot(windows: [.init(id: "session", title: "5 hours", usedPercent: 20)],
                                      observedAt: observedAt, source: "orca-cache", email: "visible@example.test")

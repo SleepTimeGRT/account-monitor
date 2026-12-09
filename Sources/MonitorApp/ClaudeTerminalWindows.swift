@@ -1,4 +1,5 @@
 import AppKit
+import MonitorCore
 import Darwin
 import Foundation
 import SwiftTerm
@@ -174,8 +175,9 @@ enum ClaudeTerminalConfiguration {
 final class ClaudeTerminalWindows {
     private var controllers: [String: ClaudeTerminalWindowController] = [:]
 
-    func open(id: String, title: String, configDirectory: URL) throws {
-        if let existing = controllers[id] {
+    func open(id: String, title: String, configDirectory: URL, usageSetup: Bool = false) throws {
+        let controllerID = usageSetup ? id + "\u{0}usage-setup" : id
+        if let existing = controllers[controllerID] {
             if existing.isRunning {
                 existing.show()
                 return
@@ -188,13 +190,13 @@ final class ClaudeTerminalWindows {
         }
         let controller = ClaudeTerminalWindowController(
             title: title, executable: try ClaudeTerminalConfiguration.executable(),
-            configDirectory: configDirectory, workspace: try ClaudeTerminalConfiguration.workspace()
-        ) { [weak self] in self?.controllers.removeValue(forKey: id) }
-        controllers[id] = controller
+            configDirectory: configDirectory, workspace: try ClaudeTerminalConfiguration.workspace(), usageSetup: usageSetup
+        ) { [weak self] in self?.controllers.removeValue(forKey: controllerID) }
+        controllers[controllerID] = controller
         do {
             try controller.start()
         } catch {
-            controllers.removeValue(forKey: id)
+            controllers.removeValue(forKey: controllerID)
             controller.close()
             throw error
         }
@@ -214,15 +216,17 @@ private final class ClaudeTerminalWindowController: NSWindowController, NSWindow
     private let executable: URL
     private let configDirectory: URL
     private let workspace: URL
+    private let usageSetup: Bool
     private let onClose: () -> Void
     private let status = NSTextField(labelWithString: "")
     private var process: LocalProcess?
     private var isClosed = false
 
-    init(title: String, executable: URL, configDirectory: URL, workspace: URL, onClose: @escaping () -> Void) {
+    init(title: String, executable: URL, configDirectory: URL, workspace: URL, usageSetup: Bool, onClose: @escaping () -> Void) {
         self.executable = executable
         self.configDirectory = configDirectory
         self.workspace = workspace
+        self.usageSetup = usageSetup
         self.onClose = onClose
         terminalView = TerminalView(frame: NSRect(x: 0, y: 0, width: 960, height: 560),
                                     font: .monospacedSystemFont(ofSize: 13, weight: .regular))
@@ -231,7 +235,7 @@ private final class ClaudeTerminalWindowController: NSWindowController, NSWindow
         super.init(window: window)
         terminalView.terminalDelegate = self
         process = LocalProcess(delegate: self, dispatchQueue: .main)
-        window.title = "Claude CLI · \(title)"
+        window.title = usageSetup ? "Claude 사용량 설정 · \(title)" : "Claude CLI · \(title)"
         window.minSize = NSSize(width: 760, height: 500)
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -243,6 +247,9 @@ private final class ClaudeTerminalWindowController: NSWindowController, NSWindow
         folder.isSelectable = true
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
+        if usageSetup {
+            status.stringValue = "이 계정의 CLI 안내를 확인하고 폴더 승인을 완료한 뒤, 앱에서 사용량 다시 조회를 누르세요."
+        }
         let stack = NSStackView(views: [accountLabel, folder, terminalView, status])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -268,9 +275,12 @@ private final class ClaudeTerminalWindowController: NSWindowController, NSWindow
     var isRunning: Bool { process?.running == true }
 
     func start() throws {
-        let environment = ClaudeTerminalConfiguration.environment(configDirectory: configDirectory)
+        let childEnvironment = usageSetup
+            ? ClaudeCLIUsage.environment(configDirectory: configDirectory)
+            : ClaudeTerminalConfiguration.environment(configDirectory: configDirectory)
+        let environment = childEnvironment
             .map { "\($0.key)=\($0.value)" }
-        process?.startProcess(executable: executable.path, args: [], environment: environment,
+        process?.startProcess(executable: executable.path, args: usageSetup ? ClaudeCLIUsage.setupArguments : [], environment: environment,
                               currentDirectory: workspace.path)
         guard process?.running == true else { throw ClaudeTerminalError.launchFailed }
         show()
